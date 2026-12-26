@@ -1,0 +1,576 @@
+import Adw from 'gi://Adw?version=1';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Gtk from 'gi://Gtk?version=4.0';
+import Pango from 'gi://Pango';
+
+import * as Adb from './adb.js';
+import {APP_NAME} from './config.js';
+import {pairingAddress, visibleApps} from './parse.js';
+import {cachedApps, loadApps, Windows} from './scrcpy.js';
+import {save, settings} from './settings.js';
+
+Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
+
+const BATTERY_SECONDS = 60;
+const RECONNECT_SECONDS = 2;
+
+const AppItem = GObject.registerClass(class AppItem extends GObject.Object {
+    constructor(app) {
+        super();
+        this.app = app;
+    }
+});
+
+export const MainWindow = GObject.registerClass(class MainWindow extends Adw.ApplicationWindow {
+    constructor(application) {
+        super({application, title: APP_NAME, default_width: 400, default_height: 640});
+        this._phones = [];
+        this._phone = null;
+        this._apps = [];
+        this._windows = new Windows();
+
+        this._addActions();
+        this._build();
+        this._startTracking();
+
+        this._batteryTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, BATTERY_SECONDS, () => {
+            if (this.is_active)
+                this._updateBattery();
+            return GLib.SOURCE_CONTINUE;
+        });
+        this.connect('close-request', () => {
+            this._closed = true;
+            GLib.source_remove(this._batteryTimer);
+            if (this._connectTimer)
+                GLib.source_remove(this._connectTimer);
+            this._tracker?.stop();
+            return false;
+        });
+    }
+
+    // --- Layout ---
+
+    _build() {
+        const menu = new Gio.Menu();
+        const quality = new Gio.Menu();
+        quality.append('Smooth', 'win.quality::smooth');
+        quality.append('Balanced', 'win.quality::balanced');
+        quality.append('Sharp', 'win.quality::sharp');
+        menu.append_section('Picture quality', quality);
+        const options = new Gio.Menu();
+        options.append('Turn phone screen off while open', 'win.screen-off');
+        menu.append_section(null, options);
+        const tools = new Gio.Menu();
+        tools.append('Pair over Wi-Fi…', 'win.pair');
+        tools.append('Refresh app list', 'win.refresh');
+        menu.append_section(null, tools);
+
+        const header = new Adw.HeaderBar();
+        header.pack_end(new Gtk.MenuButton({
+            icon_name: 'open-menu-symbolic', menu_model: menu, tooltip_text: 'Menu', primary: true,
+        }));
+
+        // Adw.StatusPage squeezes its text to the icon's width on libadwaita 1.5.
+        this._statusIcon = new Gtk.Image({pixel_size: 96, css_classes: ['dim-label']});
+        this._statusTitle = new Gtk.Label({css_classes: ['title-1']});
+        this._statusText = new Gtk.Label({wrap: true, justify: Gtk.Justification.CENTER});
+        const pairButton = new Gtk.Button({
+            label: 'Pair over Wi-Fi', action_name: 'win.pair', halign: Gtk.Align.CENTER,
+            css_classes: ['pill', 'suggested-action'],
+        });
+        const status = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 18, valign: Gtk.Align.CENTER,
+            margin_start: 24, margin_end: 24,
+        });
+        for (const child of [this._statusIcon, this._statusTitle, this._statusText, pairButton])
+            status.append(child);
+
+        this._stack = new Gtk.Stack({transition_type: Gtk.StackTransitionType.CROSSFADE});
+        this._stack.add_named(status, 'status');
+        this._stack.add_named(this._buildPhonePage(), 'phone');
+
+        const view = new Adw.ToolbarView({content: this._stack});
+        view.add_top_bar(header);
+        this._toasts = new Adw.ToastOverlay({child: view});
+        this.content = this._toasts;
+    }
+
+    _buildPhonePage() {
+        this._name = new Gtk.Label({
+            css_classes: ['title-2'], ellipsize: Pango.EllipsizeMode.END,
+        });
+        this._details = new Gtk.Label({css_classes: ['dim-label']});
+
+        this._picker = new Gtk.DropDown({
+            model: new Gtk.StringList(), halign: Gtk.Align.CENTER, visible: false,
+        });
+        this._picker.connect('notify::selected', () => {
+            const phone = this._phones[this._picker.selected];
+            if (phone && !this._updatingPicker)
+                this._selectPhone(phone);
+        });
+
+        const openButton = new Gtk.Button({
+            label: 'Open phone', action_name: 'win.open-phone', halign: Gtk.Align.CENTER,
+            css_classes: ['pill', 'suggested-action'],
+        });
+        const tools = new Gtk.Box({spacing: 6, halign: Gtk.Align.CENTER});
+        for (const [label, icon, action] of [
+            ['Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
+            ['Send files', 'document-send-symbolic', 'win.send'],
+        ]) {
+            tools.append(new Gtk.Button({
+                child: new Adw.ButtonContent({label, icon_name: icon}),
+                action_name: action,
+                css_classes: ['flat'],
+            }));
+        }
+
+        this._search = new Gtk.SearchEntry({placeholder_text: 'Search phone apps'});
+        this._search.connect('search-changed', () => this._showApps());
+        this._search.connect('activate', () => {
+            const first = this._appModel.get_item(0);
+            if (first)
+                this._open(first.app);
+        });
+
+        const top = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 12,
+            margin_start: 18, margin_end: 18, margin_top: 6, margin_bottom: 12,
+        });
+        for (const child of [this._picker, this._name, this._details, openButton, tools, this._search])
+            top.append(child);
+
+        this._appsMessage = new Gtk.Label({
+            css_classes: ['dim-label'], wrap: true, justify: Gtk.Justification.CENTER,
+            margin_start: 18, margin_end: 18,
+        });
+        this._appStack = new Gtk.Stack({vexpand: true});
+        this._appStack.add_named(this._appsMessage, 'message');
+        this._appStack.add_named(new Gtk.ScrolledWindow({
+            child: this._buildAppList(), hscrollbar_policy: Gtk.PolicyType.NEVER,
+        }), 'list');
+
+        const page = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+        page.append(top);
+        page.append(this._appStack);
+        return page;
+    }
+
+    _buildAppList() {
+        this._appModel = new Gio.ListStore({item_type: AppItem.$gtype});
+        const factory = new Gtk.SignalListItemFactory();
+        factory.connect('setup', (_factory, item) => {
+            const row = new Gtk.Box({
+                spacing: 12, margin_start: 12, margin_end: 6, margin_top: 4, margin_bottom: 4,
+            });
+            row.append(new Gtk.Label({
+                xalign: 0, hexpand: true, ellipsize: Pango.EllipsizeMode.END,
+            }));
+            const star = new Gtk.Button({css_classes: ['flat', 'circular']});
+            star.connect('clicked', () => this._toggleFavourite(item.item.app));
+            row.append(star);
+            item.child = row;
+        });
+        factory.connect('bind', (_factory, {child, item}) => {
+            const favourite = settings.favourites.includes(item.app.id);
+            child.get_first_child().label = item.app.name;
+            child.tooltip_text = item.app.id;
+            const star = child.get_last_child();
+            star.icon_name = favourite ? 'starred-symbolic' : 'non-starred-symbolic';
+            star.tooltip_text = favourite ? 'Remove from favourites' : 'Add to favourites';
+        });
+
+        const list = new Gtk.ListView({
+            model: new Gtk.NoSelection({model: this._appModel}),
+            factory,
+            single_click_activate: true,
+            css_classes: ['navigation-sidebar'],
+        });
+        list.connect('activate', (_list, position) =>
+            this._open(this._appModel.get_item(position).app));
+        return list;
+    }
+
+    _addActions() {
+        const add = (name, callback) => {
+            const action = new Gio.SimpleAction({name});
+            action.connect('activate', () => callback());
+            this.add_action(action);
+            return action;
+        };
+        this._phoneActions = [
+            add('open-phone', () => this._open()),
+            add('screenshot', () => this._screenshot()),
+            add('send', () => this._sendFiles()),
+            add('refresh', () => this._refreshApps()),
+        ];
+        add('pair', () => this._pairDialog());
+
+        const quality = Gio.SimpleAction.new_stateful('quality',
+            new GLib.VariantType('s'), GLib.Variant.new_string(settings.quality));
+        quality.connect('activate', (action, value) => {
+            action.state = value;
+            settings.quality = value.unpack();
+            save();
+        });
+        this.add_action(quality);
+
+        const screenOff = Gio.SimpleAction.new_stateful('screen-off', null,
+            GLib.Variant.new_boolean(settings.screenOff));
+        screenOff.connect('activate', action => {
+            settings.screenOff = !settings.screenOff;
+            action.state = GLib.Variant.new_boolean(settings.screenOff);
+            save();
+        });
+        this.add_action(screenOff);
+    }
+
+    _toast(title) {
+        if (!this._closed)
+            this._toasts.add_toast(new Adw.Toast({title, use_markup: false}));
+    }
+
+    // --- Phones ---
+
+    async _startTracking() {
+        this._showNoPhone([]);
+        try {
+            await Adb.ensureServer();
+            if (this._closed)
+                return;
+            this._tracker = new Adb.DeviceTracker(
+                devices => this._onDevices(devices).catch(logError),
+                error => this._showProblem(error));
+            // Not right away: adb is making its own first attempt, and the phone
+            // refuses one of two connections made at the same time.
+            this._connectTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RECONNECT_SECONDS, () => {
+                this._connect();
+                return GLib.SOURCE_CONTINUE;
+            });
+        } catch (error) {
+            this._showProblem(error);
+        }
+    }
+
+    /** Looks for the paired phone on Wi-Fi, unless a phone is connected. */
+    async _connect() {
+        if (this._phone || this._connecting)
+            return;
+        this._connecting = true;
+        try {
+            // A phone that is there but didn't answer only needs asking again.
+            if (this._devices?.some(device => device.state === 'device')) {
+                await this._onDevices(this._devices);
+                return;
+            }
+            // Discovery can miss a phone, so also try where it was last time.
+            const found = (await Adb.findWireless()).map(phone => phone.address);
+            await Adb.connect(found.length ? found : [settings.lastAddress].filter(Boolean));
+        } catch (error) {
+            logError(error);
+        } finally {
+            this._connecting = false;
+        }
+    }
+
+    async _rememberAddress({serial}) {
+        const address = /^[\d.]+:\d+$/.test(serial)
+            ? serial
+            : (await Adb.findWireless()).find(phone => phone.serial === serial)?.address;
+        if (address && address !== settings.lastAddress) {
+            settings.lastAddress = address;
+            save();
+        }
+    }
+
+    _setStatus(icon, title, text) {
+        this._statusIcon.icon_name = icon;
+        this._statusTitle.label = title;
+        this._statusText.label = text;
+    }
+
+    _showProblem(error) {
+        this._setStatus('dialog-warning-symbolic', 'adb isn’t running',
+            `${error.message}. Run scripts/get-scrcpy.sh if it is missing, then reopen ${APP_NAME}.`);
+        this._selectPhone(null);
+    }
+
+    async _onDevices(devices) {
+        this._devices = devices;
+        const update = this._update = Symbol('update');
+        const ready = devices.filter(device => device.state === 'device');
+        const results = await Promise.allSettled(ready.map(({serial}) => Adb.getInfo(serial)));
+        if (this._closed || update !== this._update)
+            return;
+
+        // The same phone can be on USB and Wi-Fi: keep one, preferring USB.
+        const phones = new Map();
+        for (const {value, reason} of results) {
+            if (reason)
+                logError(reason, 'Reading phone details');
+            if (value && (!phones.has(value.id) || value.serial === value.id))
+                phones.set(value.id, value);
+        }
+        this._phones = [...phones.values()];
+        const current = this._phones.find(phone => phone.id === this._phone?.id) ??
+            this._phones[0] ?? null;
+
+        this._updatingPicker = true;
+        this._picker.model = Gtk.StringList.new(this._phones.map(phone => phone.name));
+        this._picker.selected = Math.max(0, this._phones.indexOf(current));
+        this._picker.visible = this._phones.length > 1;
+        this._updatingPicker = false;
+
+        if (!current)
+            this._showNoPhone(devices);
+        this._selectPhone(current);
+    }
+
+    _showNoPhone(devices) {
+        const waiting = devices.some(device => device.state === 'unauthorized');
+        if (waiting) {
+            this._setStatus('dialog-password-symbolic', 'Check your phone',
+                'Unlock it and tap “Allow” on the debugging question.');
+        } else {
+            this._setStatus('phone-symbolic', 'No phone connected',
+                'On your phone, open Settings → Developer options and turn on USB debugging, then plug it in. Or pair it over Wi-Fi.');
+        }
+        this._stack.visible_child_name = 'status';
+    }
+
+    _selectPhone(phone) {
+        const changed = phone?.id !== this._phone?.id;
+        this._phone = phone;
+        for (const action of this._phoneActions)
+            action.enabled = Boolean(phone);
+        this._stack.visible_child_name = phone ? 'phone' : 'status';
+        if (!phone)
+            return;
+
+        this._name.label = phone.name;
+        this._connection = phone.serial === phone.id ? 'USB' : 'Wi-Fi';
+        this._details.label = this._connection;
+        this._updateBattery();
+        if (this._connection === 'Wi-Fi')
+            this._rememberAddress(phone).catch(logError);
+        if (changed) {
+            this._apps = cachedApps(phone.id) ?? [];
+            if (this._apps.length)
+                this._showApps();
+            else
+                this._refreshApps();
+        }
+    }
+
+    async _updateBattery() {
+        const phone = this._phone;
+        if (!phone)
+            return;
+        try {
+            const battery = await Adb.getBattery(phone.serial);
+            if (battery && phone === this._phone) {
+                this._details.label = `${this._connection} · Battery ${battery.level}%` +
+                    (battery.charging ? ', charging' : '');
+            }
+        } catch {
+            // The phone just left; the tracker updates the page.
+        }
+    }
+
+    // --- Apps ---
+
+    async _refreshApps() {
+        const phone = this._phone;
+        this._appsMessage.label = 'Reading the app list from your phone…';
+        this._appStack.visible_child_name = 'message';
+        try {
+            const apps = await loadApps(phone);
+            if (phone.id !== this._phone?.id)
+                return;
+            this._apps = apps;
+            this._showApps();
+        } catch (error) {
+            if (phone.id !== this._phone?.id)
+                return;
+            logError(error);
+            if (this._apps.length) {
+                this._showApps();
+                this._toast('Couldn’t refresh the app list');
+            } else {
+                this._appsMessage.label = 'Couldn’t read the app list. Unlock the phone, then choose Refresh app list in the menu.';
+            }
+        }
+    }
+
+    _showApps() {
+        if (!this._apps.length)
+            return;
+        const apps = visibleApps(this._apps, this._search.text, settings.favourites);
+        this._appModel.splice(0, this._appModel.n_items, apps.map(app => new AppItem(app)));
+        this._appsMessage.label = 'No apps match your search';
+        this._appStack.visible_child_name = apps.length ? 'list' : 'message';
+    }
+
+    _toggleFavourite({id}) {
+        settings.favourites = settings.favourites.includes(id)
+            ? settings.favourites.filter(favourite => favourite !== id)
+            : [...settings.favourites, id];
+        save();
+        this._showApps();
+    }
+
+    // --- Actions ---
+
+    async _open(app = null) {
+        if (app && this._phone.sdk < 29) {
+            this._toast('Separate app windows need Android 10 or newer');
+            return;
+        }
+        try {
+            await this._windows.open(this._phone, {
+                app, quality: settings.quality, screenOff: settings.screenOff,
+            });
+        } catch (error) {
+            this._toast(error.message);
+        }
+    }
+
+    async _screenshot() {
+        try {
+            const path = await Adb.takeScreenshot(this._phone.serial);
+            this._toast(`Saved ${GLib.path_get_basename(path)} in Pictures`);
+        } catch (error) {
+            this._toast(error.message);
+        }
+    }
+
+    async _sendFiles() {
+        const {serial} = this._phone;
+        let files;
+        try {
+            files = await new Gtk.FileDialog({title: 'Send files'}).open_multiple(this, null);
+        } catch {
+            return; // Cancelled
+        }
+        try {
+            for (let i = 0; i < files.get_n_items(); i++) {
+                const file = files.get_item(i);
+                this._toast(`Sending ${file.get_basename()}…`);
+                await Adb.sendFile(serial, file.get_path());
+            }
+            this._toast('Sent to the phone’s Download folder');
+        } catch (error) {
+            logError(error);
+            this._toast('Couldn’t send the file');
+        }
+    }
+
+    _pairDialog() {
+        const prefix = Adb.localPrefix();
+        const entry = properties => new Gtk.Entry({
+            input_purpose: Gtk.InputPurpose.DIGITS, xalign: 0.5, activates_default: true,
+            ...properties,
+        });
+        const caption = label => new Gtk.Label({
+            label, xalign: 0, css_classes: ['caption-heading', 'dim-label'],
+        });
+
+        // One line, laid out like the address on the phone: 192.168.1.42:41001
+        const prefixLabel = new Gtk.Label({label: prefix, css_classes: ['numeric']});
+        const host = entry({
+            placeholder_text: prefix ? '42' : '192.168.1.42', width_chars: 4, hexpand: true,
+        });
+        const port = entry({placeholder_text: '41001', width_chars: 6, max_length: 5});
+        const addressRow = new Gtk.Box({spacing: 6});
+        for (const child of [prefixLabel, host, new Gtk.Label({label: ':'}), port])
+            addressRow.append(child);
+
+        const code = entry({
+            placeholder_text: '000000', max_length: 6, css_classes: ['title-2', 'numeric'],
+        });
+
+        const spinner = new Gtk.Spinner({spinning: true});
+        const found = new Gtk.Label({
+            label: 'Looking for your phone…', css_classes: ['dim-label'],
+        });
+        const searchRow = new Gtk.Box({spacing: 8, halign: Gtk.Align.CENTER, margin_top: 6});
+        searchRow.append(spinner);
+        searchRow.append(found);
+
+        const form = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+        code.margin_bottom = addressRow.margin_bottom = 6;
+        for (const child of [caption('IP address and port'), addressRow,
+            caption('Pairing code'), code, searchRow])
+            form.append(child);
+
+        const dialog = new Adw.AlertDialog({
+            heading: 'Pair over Wi-Fi',
+            body: 'On your phone: Developer options → Wireless debugging → Pair device with pairing code.',
+            extra_child: form,
+            default_response: 'pair',
+            close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('pair', 'Pair');
+        dialog.set_response_appearance('pair', Adw.ResponseAppearance.SUGGESTED);
+
+        const setAddress = (ip, portText) => {
+            host.text = prefix && ip.startsWith(prefix) ? ip.slice(prefix.length) : ip;
+            port.text = portText;
+        };
+        const address = () => pairingAddress(prefix, host.text.trim(), port.text.trim());
+        const check = () => {
+            // Typing a full IP replaces the network part.
+            prefixLabel.visible = Boolean(prefix) && !host.text.includes('.');
+            dialog.set_response_enabled('pair',
+                Boolean(address()) && /^\d{6}$/.test(code.text.trim()));
+        };
+        for (const box of [host, port, code])
+            box.connect('changed', check);
+        host.connect('changed', () => {
+            // Typing or pasting "42:41001" moves on to the port.
+            const [ip, portText] = host.text.trim().split(':');
+            if (portText === undefined)
+                return;
+            setAddress(ip, portText || port.text);
+            port.grab_focus();
+            port.set_position(-1);
+        });
+        check();
+
+        // Fill in the address by itself once the phone shows its code.
+        const search = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+            Adb.findPairing().then(service => {
+                if (!service || !spinner.visible)
+                    return;
+                spinner.visible = false;
+                found.label = 'Found your phone. Just type the code.';
+                setAddress(...service.split(':'));
+                code.grab_focus();
+            }).catch(logError);
+            return GLib.SOURCE_CONTINUE;
+        });
+        dialog.connect('closed', () => GLib.source_remove(search));
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'pair')
+                this._pair(address(), code.text.trim());
+        });
+        dialog.present(this);
+        host.grab_focus();
+        return {dialog, prefix, host, port, code, found};
+    }
+
+    async _pair(address, code) {
+        this._toast('Pairing…');
+        try {
+            await Adb.pair(address, code);
+            this._toast('Paired. Connecting…');
+        } catch (error) {
+            logError(error);
+            this._toast('Pairing failed. Check the code and try again.');
+        }
+    }
+});
