@@ -12,6 +12,12 @@ case "$*" in
   *battery*) printf '  USB powered: true\n  level: 81\n'
     printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n[V] volume is 5 in range [0..15]\nzen=0\n';;
   *"--set "*) echo "$*" >> "$HATKELA_TEST_LOG.volume"; sleep 0.3;;
+  *"content://sms"*) d=$(date +%s)
+    printf 'Row: 0 thread_id=4, address=+9779800000001, date=%s000, type=1, read=0, body=See you at five?\nBring the, date=12 notes\n' "$d"
+    printf 'Row: 1 thread_id=7, address=NTC_Offer, date=1700000000000, type=1, read=1, body=Recharge now\n'
+    printf 'Row: 2 thread_id=4, address=9800000001, date=1690000000000, type=2, read=1, body=Row: 9 is mine\n';;
+  *data/phones*) echo 'Row: 0 data1=980-000-0001, display_name=Asha, Home';;
+  *SENDTO*) echo "$*" >> "$HATKELA_TEST_LOG.reply";;
   *"content query"*) for i in 3 2 1; do echo "Row: 0 _id=$i, _data=/storage/emulated/0/DCIM/photo $i.jpg"; done;;
   *"content read"*) base64 -d < "$(dirname "$0")/photo.txt";;
   *" pull "*.thumbnails*) # Photo 1 has no preview, so it needs the slower way.

@@ -28,6 +28,12 @@ check('storage', P.parseStorage('Filesystem     1K-blocks     Used Available Use
     {total: 1024000, free: 614400});
 check('photos', P.parsePhotos('Row: 0 _id=12, _data=/storage/emulated/0/DCIM/a, b.jpg\r\nRow: 1 _id=9, _data=/storage/emulated/0/x.png\n'),
     [{id: '12', path: '/storage/emulated/0/DCIM/a, b.jpg'}, {id: '9', path: '/storage/emulated/0/x.png'}]);
+const sms = P.parseMessages('Row: 0 thread_id=4, address=+9779800000001, date=9, type=1, read=0, body=a\r\nRow: 1 b, date=1\nRow: 1 thread_id=7, address=NTC, date=8, type=1, read=1, body=\nRow: 2 thread_id=4, address=9800000001, date=7, type=2, read=1, body=c\n');
+check('messages', sms.map(({chat, time, sent, read, text}) => [chat, time, sent, read, text]),
+    [['4', 9, false, false, 'a\r\nRow: 1 b, date=1'], ['7', 8, false, true, ''], ['4', 7, true, true, 'c']]);
+check('conversations', P.conversations(sms, P.parseContacts('Row: 0 data1=980-000 0001, display_name=Asha, Home\n'))
+    .map(({name, canReply, unread, messages}) => [name, canReply, unread, messages.length]),
+[['Asha, Home', true, true, 2], ['NTC', false, false, 1]]);
 check('files', P.parseFiles("total 8\n-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 it's 10.txt\n-rw-rw---- 1 u0_a1 media_rw 5 2026-01-02 10:00 it's 9.txt\ndrwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/\n"),
     [{name: 'My Music', folder: true, size: 3452}, {name: "it's 9.txt", folder: false, size: 5},
         {name: "it's 10.txt", folder: false, size: 12}]);

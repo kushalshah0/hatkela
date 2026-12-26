@@ -4,7 +4,7 @@
 
 See and control your Android phone from Linux. *Hatkela* (हत्केला) is Nepali for the palm of the hand.
 
-Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
+Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
 ## Install
 

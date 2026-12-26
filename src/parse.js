@@ -81,6 +81,42 @@ export function parsePhotos(text) {
         .map(([, id, path]) => ({id, path}));
 }
 
+/** `content query` on content://sms, as projected by getMessages, newest first. */
+export function parseMessages(text) {
+    return text.split(/^Row: \d+ (?=thread_id=\d+, address=)/m)
+        .map(row => row.match(/^thread_id=(\d+), address=(.*?), date=(\d+), type=(\d+), read=(\d), body=([\s\S]*)$/))
+        .filter(Boolean)
+        .map(([, chat, address, time, type, read, body]) => ({
+            chat, address, time: Number(time), sent: type !== '1', read: read === '1', text: body.trim(),
+        }));
+}
+
+/** The end of a number, as the start can be written with or without the country code. */
+const numberKey = number => number.replace(/\D/g, '').slice(-9);
+
+/** `content query` on the phone's contacts: a map of number to name. */
+export function parseContacts(text) {
+    return new Map([...text.matchAll(/^Row: \d+ data1=(.*?), display_name=(.+?)\r?$/gm)]
+        .map(([, number, name]) => [numberKey(number), name]));
+}
+
+/** Groups messages by conversation, newest first. */
+export function conversations(messages, contacts) {
+    const chats = new Map();
+    for (const {chat: id, address, ...message} of messages) {
+        if (!chats.has(id)) {
+            // Companies can send from a name, which can't be answered.
+            const canReply = /^[+\d][\d\s()-]*$/.test(address);
+            const name = canReply && contacts.get(numberKey(address)) || address;
+            chats.set(id, {id, address, name, canReply, unread: false, messages: []});
+        }
+        const chat = chats.get(id);
+        chat.messages.push(message);
+        chat.unread ||= !message.read;
+    }
+    return [...chats.values()];
+}
+
 /** `ls -lp`, folders first. */
 export function parseFiles(text) {
     return [...text.matchAll(/^[-dl]\S+\s+\d+\s+\S+\s+\S+\s+(\d+) \d{4}-\d\d-\d\d \d\d:\d\d (.+?)(\/?)\r?$/gm)]

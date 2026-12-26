@@ -10,6 +10,7 @@ import * as Adb from './adb.js';
 import {AppsTab} from './apps.js';
 import {APP_NAME} from './config.js';
 import {FilesTab} from './files.js';
+import {MessagesTab} from './messages.js';
 import {pairingAddress} from './parse.js';
 import {PhotosTab} from './photos.js';
 import {Windows} from './scrcpy.js';
@@ -50,6 +51,8 @@ const CSS = `
 .app-star { min-width: 24px; min-height: 24px; padding: 0; margin: 2px; opacity: 0; }
 .app-tile:hover .app-star, .app-star:focus-visible, .favourite .app-star { opacity: 1; }
 .notification { padding: 6px 8px; }
+.bubble { background: alpha(@window_fg_color, 0.08); border-radius: 14px; padding: 8px 12px; }
+.bubble.sent { background: @accent_bg_color; color: @accent_fg_color; }
 `;
 
 export const MainWindow = GObject.registerClass(class MainWindow extends Adw.ApplicationWindow {
@@ -71,8 +74,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             return GLib.SOURCE_CONTINUE;
         });
         this._notificationTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, NOTIFICATION_SECONDS, () => {
-            if (this.is_active)
+            if (this.is_active) {
                 this._updateNotifications();
+                if (this._tabs.visible_child_name === 'messages')
+                    this._loadTab();
+            }
             return GLib.SOURCE_CONTINUE;
         });
         this.connect('close-request', () => {
@@ -154,6 +160,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 widget.visible = !isNarrow;
             panel.vscrollbar_policy = isNarrow ? Gtk.PolicyType.NEVER : Gtk.PolicyType.AUTOMATIC;
             panel.width_request = isNarrow ? -1 : 280;
+            this._switcher.policy = isNarrow
+                ? Adw.ViewSwitcherPolicy.NARROW : Adw.ViewSwitcherPolicy.WIDE;
             this._apps.setNarrow(isNarrow);
             if (this._phone) {
                 this._showStatus();
@@ -252,26 +260,31 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _buildTabs() {
         const toast = (title, path) => this._toast(title, path);
         this._apps = new AppsTab(app => this._open(app), toast);
+        this._messages = new MessagesTab(address => this._replyTo(address));
         this._photos = new PhotosTab(toast);
         this._files = new FilesTab(toast);
         this._tabs = new Adw.ViewStack({vexpand: true});
         this._tabs.add_titled_with_icon(this._apps.widget, 'apps', 'Apps', 'view-app-grid-symbolic');
+        this._tabs.add_titled_with_icon(this._messages.widget, 'messages', 'Messages', 'mail-unread-symbolic');
         this._tabs.add_titled_with_icon(this._photos.widget, 'photos', 'Photos', 'image-x-generic-symbolic');
         this._tabs.add_titled_with_icon(this._files.widget, 'files', 'Files', 'folder-symbolic');
         this._tabs.connect('notify::visible-child', () => this._loadTab());
 
         const pane = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, hexpand: true});
-        pane.append(new Adw.ViewSwitcher({
+        this._switcher = new Adw.ViewSwitcher({
             stack: this._tabs, policy: Adw.ViewSwitcherPolicy.WIDE,
             halign: Gtk.Align.CENTER, margin_top: 8, margin_bottom: 6, css_classes: ['tabs'],
-        }));
+        });
+        pane.append(this._switcher);
         pane.append(this._tabs);
         return pane;
     }
 
     /** Each tab only reads the phone while it is open. */
     _loadTab() {
-        const tab = {apps: this._apps, photos: this._photos, files: this._files}[this._tabs.visible_child_name];
+        const tab = {
+            apps: this._apps, messages: this._messages, photos: this._photos, files: this._files,
+        }[this._tabs.visible_child_name];
         if (tab && this._phone)
             tab.load(this._phone).then(() => this._showNotifications()).catch(logError); // Now with app names
     }
@@ -580,6 +593,17 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             });
         } catch (error) {
             this._toast(error.message);
+        }
+    }
+
+    /** Opens the conversation on the phone, and the phone's screen to type in. */
+    async _replyTo(address) {
+        try {
+            await Adb.openChat(this._phone.serial, address);
+            await this._open();
+        } catch (error) {
+            logError(error);
+            this._toast('Couldn’t open the conversation on the phone');
         }
     }
 

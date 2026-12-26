@@ -3,8 +3,8 @@ import GLib from 'gi://GLib';
 
 import {ADB, ICON_HELPER} from './config.js';
 import {
-    networkPrefix, parseBattery, parseDevices, parseFiles, parseIcons, parseNotifications,
-    parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseVolume,
+    networkPrefix, parseBattery, parseContacts, parseDevices, parseFiles, parseIcons,
+    parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseVolume,
     takeMessages,
 } from './parse.js';
 
@@ -200,6 +200,25 @@ export async function getPreviews(serial, photos, dir) {
     }
     const lacking = new Set(missing());
     return new Map(photos.filter(photo => !lacking.has(photo)).map(({id}) => [id, file(id)]));
+}
+
+/** The newest 500 text messages. */
+export async function getMessages(serial) {
+    return parseMessages(await shell(serial,
+        'content query --uri content://sms --projection thread_id:address:date:type:read:body --sort "date DESC LIMIT 500"'));
+}
+
+export async function getContacts(serial) {
+    return parseContacts(await shell(serial,
+        'content query --uri content://com.android.contacts/data/phones --projection data1:display_name'));
+}
+
+/** Opens a conversation in the phone's own messages app. */
+export async function openChat(serial, address) {
+    const output = await shell(serial,
+        `am start -a android.intent.action.SENDTO -d ${quote(`smsto:${encodeURIComponent(address)}`)}`);
+    if (output.includes('Error'))
+        throw new Error('The phone’s messages app did not answer');
 }
 
 /** Runs a command on the phone and saves its raw output, unless it is empty. */

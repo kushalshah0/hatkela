@@ -112,7 +112,7 @@ async function test() {
         small._panes.orientation === Gtk.Orientation.VERTICAL && !small._volumeRow.visible &&
         !small._frame.visible);
     await until(() => small._apps.model.n_items);
-    await wait(300);
+    await wait(1000); // The page fades in
     await shoot(small, 'narrow');
     small.close();
     win._apps.search.text = 'map';
@@ -121,6 +121,25 @@ async function test() {
 
     const {_photos: photos, _files: files} = win;
     check('photos wait for their tab', photos._model.n_items === 0);
+    const {_messages: messages} = win;
+    win._tabs.visible_child_name = 'messages';
+    check('conversations with contact names', await until(() => messages._chats.length === 2) &&
+        messages._chats[0].name === 'Asha, Home', JSON.stringify(messages._chats));
+    await wait(300);
+    await shoot(win, 'messages');
+    messages.open('4');
+    check('opens a conversation', messages.widget.visible_child_name === 'chat' && messages._reply.visible);
+    await wait(300);
+    await shoot(win, 'chat');
+    messages._reply.emit('clicked');
+    const reply = `${GLib.getenv('HATKELA_TEST_LOG')}.reply`;
+    check('replies in the phone’s app', await until(() => GLib.file_test(reply, GLib.FileTest.EXISTS)) &&
+        new TextDecoder().decode(GLib.file_get_contents(reply)[1]).includes("'smsto:%2B9779800000001'"));
+    check('and opens the phone screen', await until(() => log().filter(Boolean).length === 1), log());
+    messages.open('7');
+    check('no reply to a company name', !messages._reply.visible);
+    win._windows._open.clear();
+    GLib.unlink(GLib.getenv('HATKELA_TEST_LOG'));
     win._tabs.visible_child_name = 'photos';
     check('photos, with one preview made separately', await until(() => photos._model.n_items === 3));
     await wait(300);
