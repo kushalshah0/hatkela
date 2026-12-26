@@ -1,0 +1,110 @@
+// Pure functions that read adb and scrcpy output, and build scrcpy options.
+
+/** Lines of `adb devices` output: "<serial>\t<state>". */
+export function parseDevices(text) {
+    return text.split('\n')
+        .map(line => line.match(/^(.+?)\t(device|unauthorized|offline|authorizing|connecting|no permissions)/))
+        .filter(Boolean)
+        .map(([, serial, state]) => ({serial, state}));
+}
+
+/**
+ * `adb track-devices` sends messages as a 4-digit hex length and that many
+ * characters. Returns the complete messages and the unread remainder.
+ */
+export function takeMessages(buffer) {
+    const messages = [];
+    while (buffer.length >= 4) {
+        const length = parseInt(buffer.slice(0, 4), 16);
+        if (Number.isNaN(length))
+            throw new Error('Unexpected reply from adb');
+        if (buffer.length < 4 + length)
+            break;
+        messages.push(buffer.slice(4, 4 + length));
+        buffer = buffer.slice(4 + length);
+    }
+    return {messages, rest: buffer};
+}
+
+/** `scrcpy --list-apps`: " * Name   package" (system) or " - Name   package". */
+export function parseApps(text) {
+    return text.split('\n')
+        .map(line => line.match(/^\s*[*-] (.*\S)\s+([A-Za-z]\w*(?:\.\w+)+)\s*$/))
+        .filter(Boolean)
+        .map(([, name, id]) => ({name, id}))
+        .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** `adb mdns services`: "<name>\t<type>\t<ip:port>". */
+export function parseServices(text) {
+    return text.split('\n')
+        .map(line => line.match(/^(\S.*?)\s+(_adb-tls-\w+)\._tcp\.?\s+(\S+:\d+)\s*$/))
+        .filter(Boolean)
+        .map(([, name, type, address]) => ({name, type, address}));
+}
+
+/** "192.168.1.23" -> "192.168.1." */
+export const networkPrefix = ip => ip.slice(0, ip.lastIndexOf('.') + 1);
+
+/**
+ * Address from the pairing boxes, or null if incomplete. `host` is the last
+ * number of the IP, or a full IP for phones on another network range.
+ */
+export function pairingAddress(prefix, host, port) {
+    const ip = host.includes('.') ? host : prefix + host;
+    const parts = ip.split('.');
+    const valid = parts.length === 4 &&
+        parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255) &&
+        /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+    return valid ? `${ip}:${port}` : null;
+}
+
+export function parseBattery(text) {
+    const level = text.match(/^\s*level: (\d+)/m);
+    if (!level)
+        return null;
+    return {
+        level: Number(level[1]),
+        charging: /^\s*(AC|USB|Wireless|Dock) powered: true/m.test(text),
+    };
+}
+
+/** Apps to show: those matching the search, with favourites first. */
+export function visibleApps(apps, search, favourites) {
+    const query = search.trim().toLowerCase();
+    const matches = apps.filter(app =>
+        app.name.toLowerCase().includes(query) || app.id.toLowerCase().includes(query));
+    return [
+        ...matches.filter(app => favourites.includes(app.id)),
+        ...matches.filter(app => !favourites.includes(app.id)),
+    ];
+}
+
+export const QUALITY = {
+    smooth: {size: 800, fps: 30, bitRate: '2M'},
+    balanced: {size: 1024, fps: 30, bitRate: '4M'},
+    sharp: {size: 1600, fps: 60, bitRate: '8M'},
+};
+
+export function scrcpyArgs({serial, title, quality, screenOff, app, audio}) {
+    const {size, fps, bitRate} = QUALITY[quality] ?? QUALITY.balanced;
+    const args = [
+        `--serial=${serial}`,
+        `--window-title=${title}`,
+        '--video-codec=h264',
+        `--video-bit-rate=${bitRate}`,
+        `--max-fps=${fps}`,
+    ];
+    if (app) {
+        // A phone-shaped display that follows the window when it is resized.
+        args.push('--new-display=420x760/160', '--flex-display', '--keep-active',
+            '--display-ime-policy=local', `--start-app=${app}`);
+    } else {
+        args.push(`--max-size=${size}`);
+        if (screenOff)
+            args.push('--turn-screen-off');
+    }
+    if (!audio)
+        args.push('--no-audio');
+    return args;
+}

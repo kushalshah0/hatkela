@@ -1,0 +1,43 @@
+// Run with: gjs -m tests/parse.js
+import * as P from '../src/parse.js';
+
+let failed = 0;
+function check(name, actual, expected) {
+    const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];
+    if (a !== e) {
+        failed++;
+        printerr(`FAIL ${name}\n  got      ${a}\n  expected ${e}`);
+    }
+}
+
+check('devices', P.parseDevices('List of devices attached\nABC\tdevice\n1.2.3.4:5\tunauthorized\n\n'),
+    [{serial: 'ABC', state: 'device'}, {serial: '1.2.3.4:5', state: 'unauthorized'}]);
+check('Wi-Fi name with a space', P.parseDevices('adb-R5-x (2)._adb-tls-connect._tcp\tdevice\n'),
+    [{serial: 'adb-R5-x (2)._adb-tls-connect._tcp', state: 'device'}]);
+check('messages split across reads', P.takeMessages('0000000bABC\tdevice\n000bAB'),
+    {messages: ['', 'ABC\tdevice\n'], rest: '000bAB'});
+check('apps', P.parseApps('[server] INFO: List of apps:\n * Settings                       com.android.settings\n - A long name (beta) 2 org.x.app_2\n'),
+    [{name: 'A long name (beta) 2', id: 'org.x.app_2'}, {name: 'Settings', id: 'com.android.settings'}]);
+check('services', P.parseServices('List of discovered mdns services\nadb-R5-x (2)\t_adb-tls-connect._tcp\t192.168.1.5:4000\nstudio-1\t_adb-tls-pairing._tcp.\t192.168.1.5:4001\n'),
+    [{name: 'adb-R5-x (2)', type: '_adb-tls-connect', address: '192.168.1.5:4000'},
+        {name: 'studio-1', type: '_adb-tls-pairing', address: '192.168.1.5:4001'}]);
+check('battery', P.parseBattery('  AC powered: false\n  USB powered: true\n  level: 81\n'),
+    {level: 81, charging: true});
+check('no battery', P.parseBattery('error'), null);
+check('network prefix', P.networkPrefix('192.168.1.23'), '192.168.1.');
+check('pairing address', [
+    P.pairingAddress('192.168.1.', '5', '41001'), P.pairingAddress('192.168.1.', '10.0.0.7', '41001'),
+    P.pairingAddress('192.168.1.', '', '41001'), P.pairingAddress('192.168.1.', '256', '41001'),
+    P.pairingAddress('192.168.1.', '5', ''), P.pairingAddress('192.168.1.', '5', '70000'),
+    P.pairingAddress('', '5', '41001'),
+], ['192.168.1.5:41001', '10.0.0.7:41001', null, null, null, null, null]);
+const apps = [{name: 'Camera', id: 'a.cam'}, {name: 'Maps', id: 'a.maps'}, {name: 'Notes', id: 'a.notes'}];
+check('favourites first', P.visibleApps(apps, '', ['a.notes']).map(app => app.name), ['Notes', 'Camera', 'Maps']);
+check('search', P.visibleApps(apps, ' MAP', ['a.notes']).map(app => app.name), ['Maps']);
+const phone = P.scrcpyArgs({serial: 'S', title: 'P', quality: 'smooth', screenOff: true, audio: true});
+check('phone window', [phone.includes('--max-size=800'), phone.includes('--turn-screen-off'), phone.includes('--no-audio')], [true, true, false]);
+const app = P.scrcpyArgs({serial: 'S', title: 'P', quality: 'x', screenOff: true, app: 'a.b', audio: false});
+check('app window', [app.includes('--start-app=a.b'), app.includes('--turn-screen-off'), app.includes('--no-audio')], [true, false, true]);
+
+print(failed ? `${failed} failed` : 'All parse tests passed');
+imports.system.exit(failed ? 1 : 0);
