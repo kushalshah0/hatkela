@@ -3,6 +3,9 @@ import GLib from 'gi://GLib';
 export const APP_NAME = 'Hatkela';
 export const APP_ID = 'io.github.kushalshah0.Hatkela';
 
+// Set by scripts/build-deb.sh
+export const VERSION = 'dev';
+
 const root = GLib.path_get_dirname(GLib.path_get_dirname(
     GLib.filename_from_uri(import.meta.url)[0]));
 

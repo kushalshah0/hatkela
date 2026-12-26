@@ -181,6 +181,10 @@ async function test() {
     await Adb.pair('1.2.3.4:5', '123456');
     check('pairs with the right code', true);
     check('rejects a wrong code', await Adb.pair('1.2.3.4:5', '000000').then(() => false, () => true));
+    const about = win._about();
+    await wait(600);
+    await shoot(win, 'about');
+    about.force_close();
     const form = win._pairDialog();
     check('knows the network part', /^(\d+\.){3}$/.test(form.prefix));
     let paired;

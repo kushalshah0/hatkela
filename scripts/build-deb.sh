@@ -12,6 +12,7 @@ chmod 755 "$root"
 app=$root/usr/lib/hatkela
 mkdir -p "$app/vendor" "$app/helper" "$root/usr/bin" "$root/DEBIAN" dist
 cp -r src hatkela "$app/"
+sed -i "s/VERSION = 'dev'/VERSION = '$version'/" "$app/src/config.js"
 cp helper/icons.jar "$app/helper/"
 cp -r vendor/scrcpy "$app/vendor/"
 ln -s ../lib/hatkela/hatkela "$root/usr/bin/hatkela"

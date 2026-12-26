@@ -8,7 +8,7 @@ import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
 import {AppsTab} from './apps.js';
-import {APP_NAME} from './config.js';
+import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
 import {pairingAddress} from './parse.js';
@@ -112,6 +112,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const tools = new Gio.Menu();
         tools.append('Pair over Wi-Fi…', 'win.pair');
         tools.append('Refresh app list', 'win.refresh');
+        tools.append(`About ${APP_NAME}`, 'win.about');
         menu.append_section(null, tools);
 
         const header = new Adw.HeaderBar();
@@ -303,6 +304,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('refresh', () => this._apps.refresh()),
         ];
         add('pair', () => this._pairDialog());
+        add('about', () => this._about());
 
         const addSwitch = (name, apply) => {
             const action = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(false));
@@ -650,6 +652,25 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             logError(error);
             this._toast('Couldn’t send the file');
         }
+    }
+
+    _about() {
+        const dialog = new Adw.AboutDialog({
+            application_name: APP_NAME,
+            application_icon: APP_ID,
+            version: VERSION,
+            comments: 'See and control your Android phone from Linux. Hatkela (हत्केला) is Nepali for the palm of the hand.',
+            developer_name: 'Kushal Shah',
+            copyright: '© 2026 Kushal Shah',
+            license_type: Gtk.License.MIT_X11,
+            website: 'https://github.com/kushalshah0/hatkela',
+            issue_url: 'https://github.com/kushalshah0/hatkela/issues',
+        });
+        dialog.add_link('GitHub', 'https://github.com/kushalshah0');
+        dialog.add_link('Portfolio', 'https://kushal.is-a.dev');
+        dialog.add_legal_section('scrcpy', '© Genymobile and Romain Vimont', Gtk.License.APACHE_2_0, null);
+        dialog.present(this);
+        return dialog;
     }
 
     _pairDialog() {
