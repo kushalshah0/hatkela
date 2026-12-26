@@ -1,3 +1,5 @@
+<img src="data/icons/128.png" alt="" width="96">
+
 # Hatkela
 
 See and control your Android phone from Linux. *Hatkela* (हत्केला) is Nepali for the palm of the hand.

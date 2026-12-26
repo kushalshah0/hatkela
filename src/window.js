@@ -30,7 +30,7 @@ const CSS = `
     border: 5px solid @window_fg_color;
     background-clip: padding-box;
     border-radius: 20px;
-    background: linear-gradient(160deg, #1f6f6b, #f2a541);
+    background: linear-gradient(#fdc873, #ff7a52);
     color: white;
     padding: 0;
 }

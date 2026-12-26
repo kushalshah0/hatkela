@@ -16,7 +16,10 @@ cp helper/icons.jar "$app/helper/"
 cp -r vendor/scrcpy "$app/vendor/"
 ln -s ../lib/hatkela/hatkela "$root/usr/bin/hatkela"
 install -Dm644 "data/$id.desktop" "$root/usr/share/applications/$id.desktop"
-install -Dm644 "data/$id.svg" "$root/usr/share/icons/hicolor/scalable/apps/$id.svg"
+for file in data/icons/*.png; do
+    size=$(basename "$file" .png)
+    install -Dm644 "$file" "$root/usr/share/icons/hicolor/${size}x$size/apps/$id.png"
+done
 install -Dm644 LICENSE "$root/usr/share/doc/hatkela/copyright"
 install -Dm644 vendor/scrcpy/LICENSE "$root/usr/share/doc/hatkela/scrcpy-LICENSE"
 chmod -R u=rwX,go=rX "$root/usr"
