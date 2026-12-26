@@ -454,6 +454,29 @@ async function test() {
     await win._open(app_('Notes'));
     check('shows scrcpy errors', toasts.at(-1) === 'Could not create display', toasts.at(-1));
 
+    const add = win._phoneAppDialog();
+    await wait(400);
+    await shoot(win, 'phone-app');
+    add.emit('response', 'add');
+    add.force_close();
+    check('adds the phone app', await until(() => toasts.at(-1) === 'The phone app is ready') &&
+        text('setup').includes('pm grant') && await until(() => text('hello').includes('--method hello --arg')), toasts.at(-1));
+    const links = [];
+    const told = [];
+    const shared = name => GLib.file_test(`${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)}/${name}`, GLib.FileTest.EXISTS);
+    win._openHere = link => links.push(link);
+    win._tell = text => told.push(text);
+    const phone_ = (name, value) => GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.${name}`, value);
+    phone_('outbox', '5 1001/ffrom phone.jpg\n25 1003/t\n9 1004/t\n100 1002/fbroken.bin\n');
+    const call = Gio.File.new_for_path(`${GLib.getenv('PALMDECK_TEST_LOG')}.ready`).append_to(0, null);
+    call.write_all('I/PalmDeck( 77): ready\n', null);
+    call.close(null);
+    check('gets what the phone shares', await until(() => told.length === 3) && shared('from phone.jpg') &&
+        links.join() === 'https://example.com/a?b=1' && told.includes('Text from your phone is copied') &&
+        told.includes('Got from phone.jpg from your phone'), told);
+    check('keeps an incomplete file on the phone', !shared('broken.bin') && !shared('broken.bin.part') &&
+        text('outbox') === '100 1002/fbroken.bin\n', text('outbox'));
+
     const alerts = [];
     const withdrawn = [];
     win._alerts._notify = (id, title, body) => alerts.push(`${title}|${body}`);

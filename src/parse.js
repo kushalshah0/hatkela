@@ -221,6 +221,14 @@ export function parseEvent(line) {
     return /ONGOING_EVENT|GROUP_SUMMARY/.test(line) ? null : 'notification';
 }
 
+/** The phone app's outbox: "<size> <number>/<f or t><name>" for each file or text. */
+export function parseOutbox(text) {
+    return [...text.matchAll(/^(\d+) (\d+)\/([ft])(.*?)\r?$/gm)].map(([, size, id, kind, name]) => ({
+        id, size: Number(size), isText: kind === 't', file: kind + name,
+        name: name.replaceAll('/', '_').replace(/^\.+/, '') || 'file',
+    }));
+}
+
 /** `dumpsys telephony.registry`, which has one state for each SIM. */
 export function parseCall(text) {
     const sims = [...text.matchAll(/mCallState=(\d)[\s\S]*?mCallIncomingNumber=(.*)$/gm)];

@@ -4,7 +4,7 @@
 
 See and control your Android phone from Linux. The phone in your palm, on a deck at your desk.
 
-Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
+Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing has to be installed on the phone.
 
 In *Files*, search the phone's storage, memory card and USB drives, and look at pictures, PDFs, videos, sound and text before you save them. You can also rename, delete and make folders.
 
@@ -31,6 +31,15 @@ Needs GJS, GTK 4 and libadwaita 1.5 or newer (Ubuntu 24.04 has them).
     ./scripts/install-launcher.sh   # optional: adds it to your app list
 
 On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on **Wireless debugging** and choose *Pair over Wi-Fi* in the app. On Samsung phones, turn off Auto Blocker if the setting is greyed out.
+
+## Phone app
+
+Optional. *Add phone app* in the menu puts a small app on the phone that:
+
+- sends files, links and text to this computer from the phone's *Share* menu
+- turns wireless debugging back on after a restart, on Wi-Fi where you have used PalmDeck
+
+It talks to PalmDeck over adb, so it opens no ports and has no internet access. After changing `phone/`, raise `phone/version` and run `scripts/build-phone-app.sh`.
 
 ## Alerts
 

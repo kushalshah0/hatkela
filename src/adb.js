@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import {ADB, ICON_HELPER} from './config.js';
 import {
     namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
-    parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
+    parseMessages, parseNotifications, parseOutbox, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
     parseVolume, takeMessages,
 } from './parse.js';
 
@@ -95,16 +95,30 @@ export async function getStatus(serial) {
     };
 }
 
-/** Calls back when the phone gets a notification or call, or its battery level changes. */
-export class EventLog {
-    constructor(serial, onEvent) {
-        this._process = Gio.Subprocess.new([ADB, '-s', serial, 'shell',
-            'logcat -b events -v brief -T 1 -s notification_enqueue battery_level'],
-        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-        this.ended = this._read(onEvent).catch(logError);
+const RETRY_SECONDS = 30;
+
+/**
+ * Follows a part of the phone's log, so that the phone can tell when something
+ * happens. Calls back once for each kind of event in what arrives together.
+ */
+export class PhoneLog {
+    constructor(serial, filter, parse, onEvent) {
+        this._follow(['-s', serial, 'shell', `logcat -v brief -T 1 ${filter}`], parse, onEvent).catch(logError);
     }
 
-    async _read(onEvent) {
+    async _follow(command, parse, onEvent) {
+        while (!this._stopped) {
+            this._process = Gio.Subprocess.new([ADB, ...command],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            await this._read(parse, onEvent).catch(logError);
+            await new Promise(resolve => GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RETRY_SECONDS, () => {
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            }));
+        }
+    }
+
+    async _read(parse, onEvent) {
         const stream = this._process.get_stdout_pipe();
         const decoder = new TextDecoder();
         let rest = '';
@@ -114,7 +128,7 @@ export class EventLog {
                 return;
             const lines = (rest + decoder.decode(bytes.toArray())).split('\n');
             rest = lines.pop();
-            for (const event of new Set(lines.map(parseEvent))) {
+            for (const event of new Set(lines.map(parse))) {
                 if (event && !this._stopped)
                     onEvent(event);
             }
@@ -126,6 +140,10 @@ export class EventLog {
         this._process.force_exit();
     }
 }
+
+/** Calls back when the phone gets a notification or call, or its battery level changes. */
+export const followEvents = (serial, onEvent) =>
+    new PhoneLog(serial, '-b events -s notification_enqueue battery_level', parseEvent, onEvent);
 
 const CALLS = 'dumpsys telephony.registry | grep -E "mCallState=|mCallIncomingNumber="';
 
@@ -229,13 +247,18 @@ export async function sendFile(serial, path, folder = '/sdcard/Download/') {
     await adb('-s', serial, 'push', path, folder);
 }
 
-/** Copies a file from the phone into a folder here, without replacing any. */
-export async function download(serial, remote, dir) {
-    const name = GLib.path_get_basename(remote);
+/** A path for a new file in this folder, never one that exists. */
+export function freePath(dir, name) {
     const [, base, extension] = name.match(/^(.+?)(\.[^.]*)?$/);
     let path = `${dir}/${name}`;
     for (let i = 1; GLib.file_test(path, GLib.FileTest.EXISTS); i++)
         path = `${dir}/${base} (${i})${extension ?? ''}`;
+    return path;
+}
+
+/** Copies a file from the phone into a folder here, without replacing any. */
+export async function download(serial, remote, dir) {
+    const path = freePath(dir, GLib.path_get_basename(remote));
     await adb('-s', serial, 'pull', remote, path);
     return path;
 }
@@ -328,6 +351,53 @@ export async function installApp(serial, path) {
     const output = await adb('-s', serial, 'install', '-r', path);
     if (!output.includes('Success'))
         throw new Error(output.trim());
+}
+
+// --- PalmDeck's own app on the phone, see phone/ ---
+
+const PHONE_APP = 'io.github.kushalshah0.palmdeck';
+
+/** Calls back when the phone app has something for this computer. */
+export const followPhoneApp = (serial, onCall) =>
+    new PhoneLog(serial, '-b main -s PalmDeck:I', line => line.startsWith('I/PalmDeck'), onCall);
+
+/** Its version number, or 0 when it isn't on the phone. */
+export async function phoneAppVersion(serial) {
+    const output = await shell(serial, `pm list packages --show-versioncode ${PHONE_APP}`);
+    return Number(output.match(/palmdeck versionCode:(\d+)/)?.[1] ?? 0);
+}
+
+/** Lets the phone app turn wireless debugging on, and answer while the phone sleeps. */
+export async function setUpPhoneApp(serial) {
+    await shell(serial, `pm grant ${PHONE_APP} android.permission.WRITE_SECURE_SETTINGS`);
+    await shell(serial, `dumpsys deviceidle whitelist +${PHONE_APP}`);
+}
+
+export async function openPhoneApp(serial) {
+    await shell(serial, `am start -n ${PHONE_APP}/.MainActivity`);
+}
+
+/** Tells the phone app who is here. `isHome` is whether to reconnect on its Wi-Fi. */
+export async function greetPhoneApp(serial, computer, isHome) {
+    await shell(serial, `content call --uri content://${PHONE_APP} --method hello --arg ${
+        quote(computer)} --extra home:b:${isHome}`);
+}
+
+const OUTBOX = `/sdcard/Android/data/${PHONE_APP}/files/outbox`;
+
+/** What the phone app wants to send. */
+export async function listOutbox(serial) {
+    return parseOutbox(await shell(serial, `cd ${OUTBOX} 2>/dev/null && stat -c '%s %n' */* 2>/dev/null; true`));
+}
+
+/** Saves an item of the outbox here. It only leaves the phone once it is complete. */
+export async function takeFromOutbox(serial, {id, size, file}, path) {
+    await adb('-s', serial, 'pull', `${OUTBOX}/${id}/${file}`, path);
+    if (Gio.File.new_for_path(path).query_info('standard::size', 0, null).get_size() !== size) {
+        GLib.unlink(path);
+        throw new Error('The file arrived incomplete');
+    }
+    await shell(serial, `rm -rf ${OUTBOX}/${id}`);
 }
 
 /** Presses the power button, which locks at once, unless the screen is off already. */

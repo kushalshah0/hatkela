@@ -5,7 +5,6 @@ import * as Adb from './adb.js';
 import {numberKey} from './parse.js';
 
 const SETTLE_MS = 700; // Several notifications often arrive together
-const RETRY_SECONDS = 30;
 const RINGING_SECONDS = 2;
 const MANY = 5; // From here, one message for all of them
 const LOW = 20;
@@ -47,23 +46,16 @@ export class Alerts {
             this._contacts = null;
         }
         this._phone = phone;
-        if (phone)
-            this._listen(phone);
+        if (phone) {
+            this._log = Adb.followEvents(phone.serial, event => this._onEvent(event));
+            this._readContacts(phone);
+        }
     }
 
     /** Turned off: what arrives until it is on again is not shown later. */
     stop() {
         this.watch(null);
         this._lastId = null;
-    }
-
-    async _listen(phone) {
-        this._readContacts(phone);
-        for (let log = null; log === this._log;) {
-            log = this._log = new Adb.EventLog(phone.serial, event => this._onEvent(event));
-            await log.ended;
-            await wait(RETRY_SECONDS);
-        }
     }
 
     async _readContacts(phone) {

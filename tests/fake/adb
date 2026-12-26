@@ -6,6 +6,14 @@ case "$*" in
     until [ "$(wc -l 2>/dev/null < "$PALMDECK_TEST_LOG.connects")" -ge 2 ] 2>/dev/null; do sleep 0.1; done
     printf '000dFAKE1\tdevice\n'; until [ -e "$PALMDECK_TEST_LOG.asked" ]; do sleep 0.1; done; sleep 2.5
     printf '0031FAKE1\tdevice\n192.168.1.5:4000\tdevice\nOLD\toffline\n'; exec sleep 60;;
+  *logcat*PalmDeck*) touch "$PALMDECK_TEST_LOG.ready"; exec tail -n +1 -f "$PALMDECK_TEST_LOG.ready";;
+  *"pm list packages --show-versioncode"*) [ -e "$PALMDECK_TEST_LOG.phoneapp" ] && echo "package:io.github.kushalshah0.palmdeck versionCode:$(cat "$PALMDECK_TEST_LOG.phoneapp")"; exit 0;;
+  *" install "*palmdeck.apk) echo "$*" >> "$PALMDECK_TEST_LOG.sent"; echo 99 > "$PALMDECK_TEST_LOG.phoneapp"; echo Success;;
+  *"pm grant "*|*"deviceidle whitelist"*|*"am start -n io.github.kushalshah0"*) echo "$*" >> "$PALMDECK_TEST_LOG.setup";;
+  *"content call "*) echo "$*" >> "$PALMDECK_TEST_LOG.hello";;
+  *palmdeck/files/outbox*stat*) cat "$PALMDECK_TEST_LOG.outbox" 2>/dev/null; true;;
+  *"rm -rf "*palmdeck/files/outbox/*) sed -i "/^[0-9]* ${4##*/}\//d" "$PALMDECK_TEST_LOG.outbox";;
+  *" pull "*palmdeck/files/outbox*) case "$4" in */1001/*) printf 'photo' > "$5";; */1002/*) printf 'half' > "$5";; */1003/*) printf 'https://example.com/a?b=1' > "$5";; *) printf 'two\nlines' > "$5";; esac;;
   *logcat*) echo $$ > "$PALMDECK_TEST_LOG.logcat"; touch "$PALMDECK_TEST_LOG.events"; exec tail -n +1 -f "$PALMDECK_TEST_LOG.events";;
   *getprop*) # The first answer fails, as it can while a connection settles.
     [ -e "$PALMDECK_TEST_LOG.asked" ] || { touch "$PALMDECK_TEST_LOG.asked"; echo "error: closed"; exit 1; }

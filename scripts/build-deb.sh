@@ -10,10 +10,11 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 app=$root/usr/lib/palmdeck
-mkdir -p "$app/vendor" "$app/helper" "$root/usr/bin" "$root/DEBIAN" dist
+mkdir -p "$app/vendor" "$app/helper" "$app/phone" "$root/usr/bin" "$root/DEBIAN" dist
 cp -r src palmdeck "$app/"
 sed -i "s/VERSION = 'dev'/VERSION = '$version'/" "$app/src/config.js"
 cp helper/icons.jar "$app/helper/"
+cp phone/palmdeck.apk phone/version "$app/phone/"
 cp -r vendor/scrcpy "$app/vendor/"
 ln -s ../lib/palmdeck/palmdeck "$root/usr/bin/palmdeck"
 install -Dm644 "data/$id.desktop" "$root/usr/share/applications/$id.desktop"
@@ -40,6 +41,6 @@ Priority: optional
 Homepage: https://github.com/kushalshah0/palmdeck
 Description: See and control your Android phone
  Opens the phone's screen, or single phone apps in their own windows, over USB
- or Wi-Fi. Includes scrcpy and adb. Nothing is installed on the phone.
+ or Wi-Fi. Includes scrcpy, adb and an optional app for the phone.
 END
 dpkg-deb --root-owner-group --build "$root" "dist/palmdeck_${version}_amd64.deb"

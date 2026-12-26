@@ -14,6 +14,7 @@ import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
 import {moreButton} from './more.js';
 import {pairingAddress, webLink} from './parse.js';
+import {PhoneApp} from './phoneapp.js';
 import {PhotosTab} from './photos.js';
 import {Recording, Webcam, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
@@ -87,6 +88,16 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 this._open({id, name: this._apps.nameOf(id) ?? id});
             },
         });
+        this._phoneApp = new PhoneApp({
+            onFiles: paths => this._shared(paths),
+            onText: text => this._sharedText(text),
+            onProblem: text => this._tell(text),
+        });
+        const openFile = new Gio.SimpleAction({name: 'open-file', parameter_type: new GLib.VariantType('s')});
+        openFile.connect('activate', (_action, path) => new Gtk.FileLauncher({
+            file: Gio.File.new_for_path(path.unpack()),
+        }).launch(null, null, null));
+        application.add_action(openFile);
         this._addActions();
         this._build();
         this._startTracking();
@@ -117,6 +128,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             }
             this._closed = true;
             this._alerts.watch(null);
+            this._phoneApp.watch(null);
             GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
             if (this._connectTimer)
@@ -150,6 +162,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         camera.append('Use the phone’s microphone too', 'win.microphone');
         menu.append_section('Webcam', camera);
         const tools = new Gio.Menu();
+        tools.append('Add phone app…', 'win.phone-app');
         tools.append('Install app file…', 'win.install');
         tools.append('Pair over Wi-Fi…', 'win.pair');
         tools.append('Refresh app list', 'win.refresh');
@@ -386,6 +399,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('lock', () => this._lock()),
             add('install', () => this._chooseApp()),
             add('refresh', () => this._apps.refresh()),
+            add('phone-app', () => this._phoneAppDialog()),
         ];
         add('pair', () => this._pairDialog());
         add('about', () => this._about());
@@ -583,6 +597,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             action.enabled = Boolean(phone);
         this._stack.visible_child_name = phone ? 'phone' : 'status';
         this._alerts.watch(settings.alerts ? phone : null);
+        this._phoneApp.watch(phone);
         if (!phone)
             return;
 
@@ -967,6 +982,72 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         });
         dialog.present(this);
         return dialog;
+    }
+
+    _phoneAppDialog() {
+        const dialog = new Adw.AlertDialog({
+            heading: `Add ${APP_NAME} to ${this._phone.name}?`,
+            body: `A small app that sends files, links and text here from the phone’s Share menu, and reconnects by itself after a restart.\n\nIt is optional and only talks to this computer. You can remove it like any other app.`,
+            default_response: 'add', close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('add', 'Add');
+        dialog.set_response_appearance('add', Adw.ResponseAppearance.SUGGESTED);
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'add')
+                this._addPhoneApp();
+        });
+        dialog.present(this);
+        return dialog;
+    }
+
+    async _addPhoneApp() {
+        this._toast('Adding the phone app…');
+        try {
+            await this._phoneApp.add();
+            this._toast('The phone app is ready');
+        } catch (error) {
+            logError(error);
+            const reason = error.message.match(/INSTALL_\w+/)?.[0];
+            this._toast(`Couldn’t add the phone app${reason ? `: ${reason}` : ''}`);
+        }
+    }
+
+    /** Tells it in the window, or on the desktop when that isn't in front. */
+    _tell(text, path = null) {
+        if (this.visible && this.is_active) {
+            this._toast(text, path);
+            return;
+        }
+        const told = Gio.Notification.new(text);
+        if (path) {
+            told.set_body('Click to open');
+            told.set_default_action_and_target('app.open-file', GLib.Variant.new_string(path));
+        }
+        this.application.send_notification('shared', told);
+    }
+
+    /** Files that came from the phone's Share menu. */
+    _shared(paths) {
+        const name = GLib.path_get_basename(paths[0]);
+        if (paths.length === 1)
+            this._tell(`Got ${name} from your phone`, paths[0]);
+        else
+            this._tell(`Got ${paths.length} files from your phone`, GLib.path_get_dirname(paths[0]));
+    }
+
+    /** Links open at once, other text is ready to paste. */
+    _sharedText(text) {
+        if (/^https?:\/\/\S+$/i.test(text.trim())) {
+            this._openHere(text.trim());
+            return;
+        }
+        this.get_clipboard().set(text);
+        this._tell('Text from your phone is copied');
+    }
+
+    _openHere(link) {
+        Gio.AppInfo.launch_default_for_uri(link, null);
     }
 
     async _install(paths) {

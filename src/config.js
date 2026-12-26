@@ -16,6 +16,7 @@ export const SCRCPY = `${scrcpyDir}/scrcpy`;
 export const WEBCAM = GLib.getenv('PALMDECK_WEBCAM'); // Only set by the tests
 export const LOOPBACK = GLib.getenv('PALMDECK_LOOPBACK') ?? 'pw-loopback';
 
+export const PHONE_APP = {file: `${root}/phone/palmdeck.apk`, version: `${root}/phone/version`};
 export const ICON_HELPER = `${root}/helper/icons.jar`;
 
 export const CONFIG_DIR = `${GLib.get_user_config_dir()}/palmdeck`;

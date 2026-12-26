@@ -1,0 +1,20 @@
+<!-- The logo of data/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX=".16" android:scaleY=".16" android:translateX="13.04" android:translateY="13.04">
+        <path android:pathData="M208,84 H304 A50,50 0 0 1 354,134 V378 A50,50 0 0 1 304,428 H208 A50,50 0 0 1 158,378 V134 A50,50 0 0 1 208,84 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="256" android:startY="84" android:endX="256" android:endY="428" android:startColor="#ffffff" android:endColor="#d9deea" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M210,97 H302 A39,39 0 0 1 341,136 V376 A39,39 0 0 1 302,415 H210 A39,39 0 0 1 171,376 V136 A39,39 0 0 1 210,97 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="256" android:startY="97" android:endX="256" android:endY="415" android:startColor="#2a3157" android:endColor="#0e1228" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M237.5,110 H273.5 A5.5,5.5 0 0 1 279,115.5 V115.5 A5.5,5.5 0 0 1 273.5,121 H237.5 A5.5,5.5 0 0 1 232,115.5 V115.5 A5.5,5.5 0 0 1 237.5,110 Z" android:fillColor="#d9ffffff" />
+        <group android:translateX="214" android:translateY="194" android:scaleX=".82" android:scaleY=".82">
+            <path android:pathData="M0,0 V150 L36,116 L60,172 L88,160 L64,106 L112,104 Z" android:fillColor="#fff" android:strokeColor="#fff" android:strokeWidth="12" android:strokeLineJoin="round" />
+        </group>
+    </group>
+</vector>
