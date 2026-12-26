@@ -56,6 +56,7 @@ const CSS = `
 .app-star { min-width: 24px; min-height: 24px; padding: 0; margin: 2px; opacity: 0; }
 .app-tile:hover .app-star, .app-star:focus-visible, .favourite .app-star { opacity: 1; }
 .notification { padding: 6px 8px; }
+.crumb { padding: 4px 6px; }
 .copy-code { min-height: 22px; padding: 0 10px; border-radius: 99px; }
 .photo-check {
     background: @accent_bg_color; color: @accent_fg_color;

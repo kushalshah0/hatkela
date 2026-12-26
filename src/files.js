@@ -10,6 +10,7 @@ import {clearCopies, showPreview} from './preview.js';
 
 const INTERNAL = {name: 'Internal storage', path: '/sdcard', space: null};
 const FOUND = 200; // Search results shown at most
+const EMPTY = 'This folder is empty. Drop files here to send them.';
 
 const FileItem = GObject.registerClass(class FileItem extends GObject.Object {
     constructor(file) {
@@ -27,35 +28,39 @@ export class FilesTab {
         this._path = INTERNAL.path;
         this._files = [];
         this._query = '';
+        this._found = null; // All results, once the phone has answered
         this._model = new Gio.ListStore({item_type: FileItem.$gtype});
 
-        this._up = new Gtk.Button({
-            icon_name: 'go-up-symbolic', tooltip_text: 'Up one folder', css_classes: ['flat'],
+        this._history = []; // Where Back leads, the latest last
+        this._back = new Gtk.Button({
+            icon_name: 'go-previous-symbolic', tooltip_text: 'Back (Alt+Left)', css_classes: ['flat'],
         });
-        this._up.connect('clicked', () =>
-            this._go(this._path.slice(0, this._path.lastIndexOf('/'))));
-        this._title = new Gtk.Label({
-            xalign: 0, hexpand: true, ellipsize: Pango.EllipsizeMode.START,
+        this._back.connect('clicked', () => this._goBack());
+        // The open folder and those above it, each one a button.
+        this._crumbs = new Gtk.Box();
+        const crumbs = new Gtk.ScrolledWindow({
+            child: this._crumbs, hexpand: true,
+            hscrollbar_policy: Gtk.PolicyType.EXTERNAL, vscrollbar_policy: Gtk.PolicyType.NEVER,
         });
+        crumbs.hadjustment.connect('changed', end => (end.value = end.upper)); // Keeps the open folder in sight
+        this._hint = new Gtk.Label({label: 'Drop files here to send', css_classes: ['caption', 'dim-label']});
         this._storageList = new Gtk.ListBox({
             selection_mode: Gtk.SelectionMode.NONE, css_classes: ['navigation-sidebar'],
         });
         this._storageList.connect('row-activated', (_list, row) => {
             this._storageMenu.popdown();
-            this._storage = this._storages[row.get_index()];
-            this._go(this._storage.path);
+            this._go(this._storages[row.get_index()].path);
         });
         this._storageMenu = new Gtk.MenuButton({
+            icon_name: 'drive-harddisk-symbolic', always_show_arrow: true,
             popover: new Gtk.Popover({child: this._storageList}), tooltip_text: 'Choose a storage',
             css_classes: ['flat'],
         });
         const bar = new Gtk.Box({
             spacing: 6, margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
         });
-        bar.append(this._up);
-        bar.append(this._storageMenu);
-        bar.append(this._title);
-        bar.append(new Gtk.Label({label: 'Drop files here to send', css_classes: ['caption', 'dim-label']}));
+        for (const child of [this._back, this._storageMenu, crumbs, this._hint])
+            bar.append(child);
 
         this._search = new Gtk.SearchEntry({
             search_delay: 400, margin_start: 12, margin_end: 12, margin_bottom: 6,
@@ -87,6 +92,27 @@ export class FilesTab {
             return true;
         });
         this.widget.add_controller(drop);
+
+        const mouseBack = new Gtk.GestureClick({button: 8});
+        mouseBack.connect('pressed', () => this._goBack());
+        this.widget.add_controller(mouseBack);
+        const keys = new Gtk.ShortcutController({scope: Gtk.ShortcutScope.GLOBAL});
+        for (const [key, action] of [
+            ['<Alt>Left', () => this._goBack()],
+            ['<Alt>Up', () => this._goUp()],
+            ['<Control>f', () => this._search.grab_focus()],
+        ]) {
+            keys.add_shortcut(new Gtk.Shortcut({
+                trigger: Gtk.ShortcutTrigger.parse_string(key),
+                action: Gtk.CallbackAction.new(() => {
+                    if (!this.widget.get_mapped()) // Another tab is open
+                        return false;
+                    action();
+                    return true;
+                }),
+            }));
+        }
+        this.widget.add_controller(keys);
     }
 
     _buildList() {
@@ -126,6 +152,7 @@ export class FilesTab {
             model: new Gtk.NoSelection({model: this._model}), factory,
             single_click_activate: true, css_classes: ['navigation-sidebar'],
         });
+        this._view = list;
         list.connect('activate', (_list, position) => {
             const {file} = this._model.get_item(position);
             if (file.folder)
@@ -139,8 +166,8 @@ export class FilesTab {
     async load(phone) {
         if (phone.id !== this._phone?.id) {
             this._storages = [INTERNAL];
-            this._storage = INTERNAL;
             this._path = null;
+            this._history = [];
         }
         this._phone = phone;
         await Promise.all([this._go(this._path ?? INTERNAL.path), this._readStorages()]);
@@ -154,17 +181,18 @@ export class FilesTab {
                 return;
             this._storages = storages;
             const open = storages.find(({path}) => path === this._storage.path);
-            this._storage = open ?? storages[0];
             this._showStorages();
-            if (!open) // The card or drive was taken out.
-                await this._go(this._storage.path);
+            if (!open) { // The card or drive was taken out.
+                await this._go(INTERNAL.path);
+                this._history = [];
+                this._back.sensitive = false;
+            }
         } catch (error) {
             logError(error);
         }
     }
 
     _showStorages() {
-        this._storageMenu.label = this._storage.name;
         this._storageList.remove_all();
         for (const {name, space} of this._storages) {
             const row = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, margin_top: 6, margin_bottom: 6});
@@ -179,30 +207,52 @@ export class FilesTab {
         }
     }
 
-    async _go(path) {
+    _goBack() {
+        const last = this._history.pop();
+        if (last)
+            this._go(last.path, last);
+    }
+
+    _goUp() {
+        if (this._path !== this._storage.path)
+            this._go(this._path.slice(0, this._path.lastIndexOf('/')));
+    }
+
+    /** Opens a folder. `last` is how it looked before, when going back to it. */
+    async _go(path, last = null) {
         const phone = this._phone;
-        const moved = path !== this._path;
-        this._path = path;
-        if (moved)
+        if (path !== this._path) {
+            if (this._path && !last)
+                this._history.push({path: this._path, files: this._files, query: this._query, found: this._found});
+            this._from = this._path;
+            this._path = path;
+            this._storage = this._storages.find(storage => `${path}/`.startsWith(`${storage.path}/`)) ?? INTERNAL;
             this._search.text = this._query = '';
-        if (moved || !this._model.n_items) {
-            this._files = [];
-            this._model.remove_all();
+            this._found = null;
+            this._files = last?.files ?? [];
             this._note.visible = false;
+            this._showPath();
+            if (last?.found) {
+                this._query = last.query;
+                this._showFound(last.found);
+            } else {
+                this._list(this._files, 'Reading folder…');
+            }
+            if (last?.query)
+                this._search.text = last.query; // Searches again if it wasn't finished
+        } else if (!this._files.length && !this._query) {
             this._show('Reading folder…');
         }
-        const {name, path: root} = this._storage;
-        this._storageMenu.label = name;
-        this._title.label = path.slice(root.length + 1);
-        this._search.placeholder_text = `Search in ${path === root ? name : GLib.path_get_basename(path)}`;
-        this._up.sensitive = path !== root;
         try {
-            const files = await Adb.listFiles(phone.serial, path);
+            const files = (await Adb.listFiles(phone.serial, path))
+                .map(file => ({...file, path: `${path}/${file.name}`}));
             if (path !== this._path || phone !== this._phone)
                 return;
-            this._files = files.map(file => ({...file, path: `${path}/${file.name}`}));
-            if (!this._query)
-                this._list(this._files, 'This folder is empty');
+            // Leaves a list that is still right where it was scrolled to.
+            const same = files.length && JSON.stringify(files) === JSON.stringify(this._files);
+            this._files = files;
+            if (!this._query && !same)
+                this._list(files, EMPTY);
         } catch (error) {
             logError(error);
             if (path === this._path && phone === this._phone && !this._query)
@@ -210,12 +260,47 @@ export class FilesTab {
         }
     }
 
+    _showPath() {
+        const {name, path: root} = this._storage;
+        const folders = [[name, root]];
+        for (const folder of this._path.slice(root.length + 1).split('/').filter(Boolean))
+            folders.push([folder, `${folders.at(-1)[1]}/${folder}`]);
+        for (let child; (child = this._crumbs.get_first_child());)
+            this._crumbs.remove(child);
+        for (const [folder, path] of folders) {
+            if (path !== root)
+                this._crumbs.append(new Gtk.Label({label: '›', css_classes: ['dim-label']}));
+            const button = new Gtk.Button({
+                child: new Gtk.Label({label: folder, ellipsize: Pango.EllipsizeMode.MIDDLE, max_width_chars: 24}),
+                tooltip_text: folder, css_classes: path === this._path ? ['flat', 'crumb'] : ['flat', 'crumb', 'dim-label'],
+            });
+            button.connect('clicked', () => this._go(path));
+            this._crumbs.append(button);
+        }
+        this._search.placeholder_text = `Search in ${folders.at(-1)[0]}`;
+        this._hint.visible = this._path === root;
+        this._back.sensitive = this._history.length > 0;
+    }
+
     _list(files, otherwise) {
         this._model.splice(0, this._model.n_items, files.map(file => new FileItem(file)));
-        if (files.length)
-            this._stack.visible_child_name = 'files';
-        else
+        if (!files.length) {
             this._show(otherwise);
+            return;
+        }
+        this._stack.visible_child_name = 'files';
+        // After Back or Up, shows the folder you were in.
+        const from = files.findIndex(({path, folder}) => folder && `${this._from}/`.startsWith(`${path}/`));
+        if (from >= 0)
+            this._view.scroll_to(from, Gtk.ListScrollFlags.FOCUS, null);
+        this._from = null;
+    }
+
+    _showFound(found) {
+        this._found = found;
+        this._list(found.slice(0, FOUND), 'Nothing found');
+        this._note.label = `Showing ${FOUND} results. Type more to find the right one.`;
+        this._note.visible = found.length > FOUND;
     }
 
     /** Filters the open folder at once, then adds what the phone finds in the folders inside it. */
@@ -224,9 +309,10 @@ export class FilesTab {
         if (query === this._query)
             return;
         this._query = query;
+        this._found = null;
         this._note.visible = false;
         if (!query) {
-            this._list(this._files, 'This folder is empty');
+            this._list(this._files, EMPTY);
             return;
         }
         const {_phone: phone, _path: path} = this;
@@ -239,9 +325,7 @@ export class FilesTab {
             const found = await Adb.findFiles(phone.serial, path, query, FOUND + 1);
             if (!current())
                 return;
-            this._list(found.slice(0, FOUND), 'Nothing found');
-            this._note.label = `Showing ${FOUND} results. Type more to find the right one.`;
-            this._note.visible = found.length > FOUND;
+            this._showFound(found);
         } catch (error) {
             logError(error);
             if (!current())

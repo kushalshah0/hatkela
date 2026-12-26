@@ -298,6 +298,15 @@ async function test() {
     const fileNames = () => Array.from({length: files._model.n_items}, (_, i) => files._model.get_item(i).file.name).join();
     check('files, folders first', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());
     const {_search: search} = files;
+    const crumbs = () => {
+        const labels = [];
+        for (let child = files._crumbs.get_first_child(); child; child = child.get_next_sibling()) {
+            if (child instanceof Gtk.Button)
+                labels.push(child.child.label);
+        }
+        return labels.join();
+    };
+    check('nothing to go back to', !files._back.sensitive);
     search.text = 'NOTE';
     check('filters the open folder at once', await until(() => fileNames() === 'notes.txt'), fileNames());
     check('says when nothing is found', await until(() => files._message.label === 'Nothing found'), files._message.label);
@@ -307,7 +316,19 @@ async function test() {
     await shoot(win, 'files-search');
     await files.load(win._phone);
     check('keeps the results when read again', fileNames() === "Songs,song's.mp3", fileNames());
-    search.text = '';
+    await files._go('/sdcard/My Music');
+    files._back.emit('clicked');
+    check('goes back to the search', fileNames() === "Songs,song's.mp3" && search.text === 'song' && !files._back.sensitive,
+        `${fileNames()} ${search.text}`);
+    await wait(600);
+    check('without searching again', text('find').trim().split('\n').length === 1, text('find'));
+    files._go('/sdcard/My Music/A long folder name for this/Another folder inside it/The last one');
+    await wait(400);
+    await shoot(win, 'files-deep');
+    files._goUp();
+    check('goes up one folder', crumbs().endsWith('Another folder inside it') && search.text === '', crumbs());
+    files._crumbs.get_first_child().emit('clicked');
+    check('the path leads to the top', crumbs() === 'Internal storage', crumbs());
     check('shows the folder again', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());
 
     const inside = (widget, type) => {
@@ -355,12 +376,12 @@ async function test() {
     await shoot(win, 'storages');
     await shoot(files._storageMenu.popover, 'storage-menu');
     files._storageList.emit('row-activated', files._storageList.get_row_at_index(1));
-    check('opens the SD card', await until(() => fileNames() === 'card.png') && !files._up.sensitive &&
-        files._storageMenu.label === 'SD card' && !files._title.label, fileNames());
+    check('opens the SD card', await until(() => fileNames() === 'card.png') && files._path.startsWith('/storage/') &&
+        crumbs() === 'SD card', fileNames());
     files._storageList.emit('row-activated', files._storageList.get_row_at_index(0));
     await until(() => fileNames() === 'My Music,notes.txt');
     await files._go('/sdcard/My Music');
-    check('opens a folder', fileNames() === "song's.mp3" && files._up.sensitive, fileNames());
+    check('opens a folder', fileNames() === "song's.mp3" && crumbs() === 'Internal storage,My Music', `${fileNames()} ${crumbs()}`);
     await wait(300);
     await shoot(win, 'files');
     const saveDir = GLib.dir_make_tmp('palmdeck-XXXXXX');
