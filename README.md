@@ -20,6 +20,10 @@ Needs GJS, GTK 4 and libadwaita 1.5 or newer (Ubuntu 24.04 has them).
 
 On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on **Wireless debugging** and choose *Pair over Wi-Fi* in the app. On Samsung phones, turn off Auto Blocker if the setting is greyed out.
 
+## App icons
+
+The phone draws its own app icons for Hatkela through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.
+
 ## Test
 
     gjs -m tests/parse.js     # reading adb and scrcpy output
