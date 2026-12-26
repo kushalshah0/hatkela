@@ -30,3 +30,7 @@ On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on
     ./scripts/build-deb.sh 0.1.0   # writes dist/hatkela_0.1.0_amd64.deb
 
 GitHub Actions tests and builds the same package on every push to `main`. Pushing a tag such as `v0.1.0` publishes it as a release.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The package also contains [scrcpy](https://github.com/Genymobile/scrcpy) (Apache 2.0) and adb from Google's platform tools.

@@ -16,6 +16,7 @@ cp -r vendor/scrcpy "$app/vendor/"
 ln -s ../lib/hatkela/hatkela "$root/usr/bin/hatkela"
 install -Dm644 "data/$id.desktop" "$root/usr/share/applications/$id.desktop"
 install -Dm644 "data/$id.svg" "$root/usr/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 LICENSE "$root/usr/share/doc/hatkela/copyright"
 install -Dm644 vendor/scrcpy/LICENSE "$root/usr/share/doc/hatkela/scrcpy-LICENSE"
 chmod -R u=rwX,go=rX "$root/usr"
 
