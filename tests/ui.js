@@ -134,6 +134,30 @@ async function test() {
     check('search filters', await until(() => names(win).join() === 'Maps'));
     win._apps.search.text = '';
 
+    const all = win._apps.apps;
+    win._apps.apps = Array.from({length: 60}, (_, i) => ({name: `App ${i}`, id: `test.app${i}`}));
+    win._apps._show();
+    check('first apps only', names(win).length === 24 && win._apps._more.label === 'Show more (36)', win._apps._more.label);
+    await wait(300);
+    await shoot(win, 'more-apps');
+    win._apps._more.emit('clicked');
+    win._apps._more.emit('clicked');
+    check('more apps', names(win).length === 60 && !win._apps._more.visible, names(win).length);
+    win._apps.apps = all;
+    win._apps._limit = 24;
+    win._apps._show();
+
+    const one = win._notifications;
+    win._notifications = Array.from({length: 5}, (_, i) => ({...one[0], key: `${i}`, title: `Note ${i}`}));
+    win._showNotifications();
+    const notes = () => win._notificationList.observe_children().get_n_items();
+    check('first notifications only', notes() === 3 && win._moreNotifications.label === 'Show more (2)', notes());
+    win._moreNotifications.emit('clicked');
+    check('more notifications', notes() === 5 && win._moreNotifications.label === 'Show less', notes());
+    win._allNotifications = false;
+    win._notifications = one;
+    win._showNotifications();
+
     const {_photos: photos, _files: files} = win;
     check('photos wait for their tab', photos._model.n_items === 0);
     const {_messages: messages} = win;
@@ -159,6 +183,51 @@ async function test() {
     check('photos, with one preview made separately', await until(() => photos._model.n_items === 3));
     await wait(300);
     await shoot(win, 'photos');
+    const many = `${GLib.getenv('PALMDECK_TEST_LOG')}.many`;
+    GLib.file_set_contents(many, '');
+    await photos.load(win._phone);
+    check('first photos only', photos._model.n_items === 24 && photos._more.label === 'Show more (36)', photos._more.label);
+    const kept = photos._model.get_item(0);
+    photos._more.emit('clicked');
+    check('more photos, without redrawing the first', await until(() => photos._model.n_items === 48) &&
+        photos._model.get_item(0) === kept, photos._model.n_items);
+    await wait(300);
+    await shoot(win, 'more-photos');
+    const again = new photos.constructor(() => {});
+    again._phone = win._phone;
+    again._showLast();
+    check('photos from last time right away', again._model.n_items === 24, again._model.n_items);
+
+    win._tabs.visible_child_name = 'messages';
+    await messages.load(win._phone);
+    messages.open(null);
+    const rows = () => messages._list.observe_children().get_n_items();
+    check('first conversations only', rows() === 20 && messages._chats.length === 22 && messages._more.visible, rows());
+    messages._more.emit('clicked');
+    check('more conversations', await until(() => rows() === 22) && messages._more.visible, rows());
+    messages._more.emit('clicked');
+    check('reads older ones from the phone', await until(() => rows() === 30 && messages._read === 1000), `${rows()} ${messages._read}`);
+    messages.open('1');
+    const bubbles = () => (messages._bubbles.observe_children().get_n_items() - 1) / 2;
+    check('newest messages only', bubbles() === 30 && messages._earlier.visible, bubbles());
+    await wait(500);
+    await shoot(win, 'more-chat');
+    const drawnBottom = () => {
+        const view = messages._bubbles.get_ancestor(Gtk.ScrolledWindow);
+        const [, box] = messages._bubbles.get_last_child().compute_bounds(view);
+        return Math.round(view.get_height() - box.origin.y - box.size.height);
+    };
+    if (messages._settling) // Without a viewer, broadway draws no frames
+        print('skip opens at the newest message: nothing drawn');
+    else
+        check('opens at the newest message', Math.abs(drawnBottom()) < 30, drawnBottom());
+    messages._earlier.emit('clicked');
+    check('earlier messages', await until(() => bubbles() === messages._chat.messages.length || bubbles() === 60), bubbles());
+    messages._earlier.emit('clicked');
+    check('no button at the first message', await until(() => !messages._hasOlder && !messages._earlier.visible),
+        `${messages._hasOlder} ${bubbles()} ${messages._chat.messages.length}`);
+    GLib.unlink(many);
+
     win._tabs.visible_child_name = 'files';
     const fileNames = () => Array.from({length: files._model.n_items}, (_, i) => files._model.get_item(i).file.name).join();
     check('files, folders first', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());

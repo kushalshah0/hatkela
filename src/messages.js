@@ -3,9 +3,12 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
+import {moreButton} from './more.js';
 import {conversations} from './parse.js';
 
-const SHOWN = 100; // Messages of one conversation
+const READ = 500; // Reading fewer takes the phone just as long
+const CHATS = 20;
+const BUBBLES = 30;
 
 function timeText(ms) {
     const time = GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000));
@@ -18,6 +21,12 @@ function timeText(ms) {
 function clear(box) {
     for (let child; (child = box.get_first_child());)
         box.remove(child);
+}
+
+/** Removes the rows from this position on. */
+function clearFrom(list, position) {
+    for (let row; (row = list.get_row_at_index(position));)
+        list.remove(row);
 }
 
 /** Text messages. Replies are written on the phone, in its own messages app. */
@@ -50,52 +59,69 @@ export class MessagesTab {
         const scroller = new Gtk.ScrolledWindow({
             child: this._bubbles, hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true,
         });
-        // Its height is only known after layout, so go to the newest message then.
-        scroller.vadjustment.connect('changed', adjustment => {
-            if (this._toEnd)
-                adjustment.value = adjustment.upper;
+        this._scroll = scroller.vadjustment;
+        this._earlier = moreButton(() => this._showEarlier(), 'Show earlier messages');
+        this._scroll.connect('value-changed', ({value, upper, page_size: page}) => {
+            if (!this._settling)
+                this._fromEnd = value + page >= upper - 1 ? 0 : upper - value;
         });
-        scroller.vadjustment.connect('value-changed', ({value, upper, page_size: page}) =>
-            (this._toEnd = value + page >= upper - 1));
         const chat = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
         chat.append(bar);
         chat.append(scroller);
+
+        this._more = moreButton(() => this._showMore());
+        const list = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+        list.append(this._list);
+        list.append(this._more);
 
         this._message = new Gtk.Label({css_classes: ['dim-label'], wrap: true});
         this.widget = new Gtk.Stack({vexpand: true});
         this.widget.add_named(this._message, 'message');
         this.widget.add_named(new Gtk.ScrolledWindow({
-            child: this._list, hscrollbar_policy: Gtk.PolicyType.NEVER,
+            child: list, hscrollbar_policy: Gtk.PolicyType.NEVER,
         }), 'list');
         this.widget.add_named(chat, 'chat');
-        this._chats = [];
+        this._reset();
     }
 
+    _reset() {
+        this._chats = [];
+        this._chat = this._contacts = null;
+        this._read = READ;
+        this._listed = CHATS;
+        this._hasOlder = false;
+    }
+
+    /** Returns whether it worked. */
     async load(phone) {
         if (phone.id !== this._phone?.id) {
-            this._chats = [];
-            this._chat = this._contacts = null;
+            this._reset();
             this._show('Reading messages…');
         }
         this._phone = phone;
+        const read = this._read;
         try {
             const [messages, contacts] = await Promise.all([
-                Adb.getMessages(phone.serial),
+                Adb.getMessages(phone.serial, read),
                 this._contacts ?? Adb.getContacts(phone.serial),
             ]);
-            if (phone !== this._phone)
-                return;
+            if (phone !== this._phone || read !== this._read)
+                return false;
             this._contacts = contacts;
+            this._hasOlder = messages.length >= read;
             const chats = conversations(messages, contacts);
             if (!chats.length)
                 this._show('No text messages');
             // Rebuilding the same list would lose the scroll position.
             else if (JSON.stringify(chats) !== JSON.stringify(this._chats))
                 this._update(chats);
+            this._updateMore();
+            return true;
         } catch (error) {
             logError(error);
             if (phone === this._phone && !this._chats.length)
                 this._show('Couldn’t read the messages');
+            return false;
         }
     }
 
@@ -108,11 +134,49 @@ export class MessagesTab {
         const before = JSON.stringify(this._chat);
         this._chats = chats;
         clear(this._list);
-        for (const chat of chats)
+        for (const chat of chats.slice(0, this._listed))
             this._list.append(this._row(chat));
         const open = chats.find(({id}) => id === this._chat?.id);
         if (!open || JSON.stringify(open) !== before)
             this.open(open?.id ?? null);
+    }
+
+    _updateMore() {
+        this._more.visible = this._listed < this._chats.length || this._hasOlder;
+    }
+
+    async _showMore() {
+        const before = this._chats.length;
+        if (this._listed >= before)
+            await this._readOlder(() => this._chats.length > before);
+        const shown = Math.min(this._listed, before);
+        this._listed += CHATS;
+        clearFrom(this._list, shown);
+        for (const chat of this._chats.slice(shown, this._listed))
+            this._list.append(this._row(chat));
+        this._updateMore();
+    }
+
+    async _showEarlier() {
+        const {id, messages: {length}} = this._chat;
+        const current = () => this._chat?.id === id;
+        if (this._bubblesShown >= length)
+            await this._readOlder(() => !current() || this._chat.messages.length > length);
+        if (!current())
+            return;
+        this._bubblesShown += BUBBLES;
+        this._fromEnd = this._scroll.upper - this._scroll.value; // Stay at the same message
+        this._draw();
+    }
+
+    /** Reads further back until there is something new to show, or no more. */
+    async _readOlder(found) {
+        const phone = this._phone;
+        while (this._hasOlder && !found() && phone === this._phone) {
+            this._read *= 2;
+            if (!await this.load(phone))
+                return;
+        }
     }
 
     _row({name, unread, messages: [{time, text}]}) {
@@ -144,10 +208,39 @@ export class MessagesTab {
             return;
         this._title.label = this._chat.name;
         this._reply.visible = this._chat.canReply;
-        if (!same)
-            this._toEnd = true;
+        if (!same) {
+            this._fromEnd = 0;
+            this._bubblesShown = BUBBLES;
+        }
+        this._draw();
+    }
+
+    /**
+     * Scrolls to `_fromEnd`, where 0 is the newest message. The height is only
+     * known after the next frame, and GTK ignores scrolling during layout.
+     */
+    _settle() {
+        if (this._settling)
+            this._bubbles.remove_tick_callback(this._settling);
+        let laidOut = false;
+        this._settling = this._bubbles.add_tick_callback(() => {
+            if (!laidOut) {
+                laidOut = true;
+                return GLib.SOURCE_CONTINUE;
+            }
+            this._scroll.value = this._scroll.upper - this._fromEnd;
+            this._settling = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _draw() {
+        this._settle();
         clear(this._bubbles);
-        for (const {text, time, sent} of this._chat.messages.slice(0, SHOWN).reverse()) {
+        const {messages} = this._chat;
+        this._earlier.visible = this._bubblesShown < messages.length || this._hasOlder;
+        this._bubbles.append(this._earlier);
+        for (const {text, time, sent} of messages.slice(0, this._bubblesShown).reverse()) {
             const align = sent ? Gtk.Align.END : Gtk.Align.START;
             this._bubbles.append(new Gtk.Label({
                 label: text, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0,

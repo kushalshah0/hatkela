@@ -11,6 +11,7 @@ import {AppsTab} from './apps.js';
 import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
+import {moreButton} from './more.js';
 import {pairingAddress} from './parse.js';
 import {PhotosTab} from './photos.js';
 import {Recording, Windows} from './scrcpy.js';
@@ -21,6 +22,7 @@ Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish'
 const STATUS_SECONDS = 60;
 const RECONNECT_SECONDS = 2;
 const NOTIFICATION_SECONDS = 10;
+const NOTIFICATIONS = 3;
 
 // Below this width the two panes become one column. In px, because sp widths
 // never match on displays that don't report a text size.
@@ -249,6 +251,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             label: 'Notifications', xalign: 0, css_classes: ['heading'],
         }));
         this._notificationRow.append(this._notificationList);
+        this._moreNotifications = moreButton(() => {
+            this._allNotifications = !this._allNotifications;
+            this._showNotifications();
+        });
+        this._notificationRow.append(this._moreNotifications);
 
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL, spacing: 12,
@@ -484,6 +491,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         if (changed) {
             this._status = null;
             this._notifications = [];
+            this._allNotifications = false;
             this._showNotifications();
             this._ring.state = GLib.Variant.new_boolean(false);
         }
@@ -553,7 +561,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _showNotifications() {
         for (let child; (child = this._notificationList.get_first_child());)
             this._notificationList.remove(child);
-        for (const {app, title, text} of this._notifications) {
+        const shown = this._allNotifications ? this._notifications : this._notifications.slice(0, NOTIFICATIONS);
+        for (const {app, title, text} of shown) {
             const name = this._apps.nameOf(app) ?? app;
             const lines = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
             for (const [label, css] of [[name, ['caption', 'dim-label']], [title, ['heading']], [text, []]]) {
@@ -570,6 +579,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             button.connect('clicked', () => this._open({id: app, name}));
             this._notificationList.append(button);
         }
+        this._moreNotifications.visible = this._notifications.length > NOTIFICATIONS;
+        this._moreNotifications.label = this._allNotifications
+            ? 'Show less' : `Show more (${this._notifications.length - NOTIFICATIONS})`;
         this._notificationRow.visible = this._notifications.length > 0 && !this._narrow;
     }
 

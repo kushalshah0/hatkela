@@ -6,11 +6,13 @@ import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
 import {CACHE_DIR} from './config.js';
+import {moreButton, withMore} from './more.js';
 import {visibleApps} from './parse.js';
 import {cachedApps, loadApps} from './scrcpy.js';
 import {save, settings} from './settings.js';
 
 const RECENT = 5;
+const PAGE = 24;
 
 const AppItem = GObject.registerClass(class AppItem extends GObject.Object {
     constructor(app) {
@@ -25,6 +27,7 @@ export class AppsTab {
         this._open = open;
         this._toast = toast;
         this.apps = [];
+        this._limit = PAGE;
         this._triedIcons = new Set();
         this.model = new Gio.ListStore({item_type: AppItem.$gtype});
 
@@ -32,7 +35,10 @@ export class AppsTab {
             placeholder_text: 'Search phone apps',
             margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
         });
-        this.search.connect('search-changed', () => this._show());
+        this.search.connect('search-changed', () => {
+            this._limit = PAGE;
+            this._show();
+        });
         this.search.connect('activate', () => {
             const first = this.model.get_item(0);
             if (first)
@@ -55,9 +61,8 @@ export class AppsTab {
         });
         this._stack = new Gtk.Stack({vexpand: true});
         this._stack.add_named(this._message, 'message');
-        this._stack.add_named(new Gtk.ScrolledWindow({
-            child: this._buildGrid(), hscrollbar_policy: Gtk.PolicyType.NEVER,
-        }), 'apps');
+        this._more = moreButton(() => this._showMore());
+        this._stack.add_named(withMore(this._buildGrid(), this._more), 'apps');
 
         this.widget = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
         for (const child of [this.search, this._recentRow, this._stack])
@@ -136,6 +141,7 @@ export class AppsTab {
         this._phone = phone;
         if (changed) {
             this._triedIcons.clear();
+            this._limit = PAGE;
             this.apps = cachedApps(phone.id) ?? [];
             this._setRecent([]);
             if (this.apps.length)
@@ -175,18 +181,23 @@ export class AppsTab {
     /** Reads the icons we don't have yet; until then apps show a plain one. */
     async _loadIcons() {
         const phone = this._phone;
-        const missing = this.apps.map(app => app.id)
-            .filter(id => !this._triedIcons.has(id) &&
-                !GLib.file_test(this._iconPath(id), GLib.FileTest.EXISTS));
-        if (!missing.length || this._loadingIcons)
+        if (this._loadingIcons)
             return;
         this._loadingIcons = true;
         try {
-            await Adb.getIcons(phone.serial, missing, this._iconDir);
-            // Some apps have no usable icon: don't ask again until next time.
-            missing.forEach(id => this._triedIcons.add(id));
-            if (phone.id === this._phone.id) {
-                this._show();
+            // The apps on screen first, then the others.
+            const all = this.apps.map(app => app.id);
+            for (const ids of [this._items().map(({app}) => app.id), all]) {
+                const missing = ids.filter(id => !this._triedIcons.has(id) &&
+                    !GLib.file_test(this._iconPath(id), GLib.FileTest.EXISTS));
+                if (!missing.length)
+                    continue;
+                await Adb.getIcons(phone.serial, missing, this._iconDir);
+                if (phone.id !== this._phone.id)
+                    return;
+                // Some apps have no usable icon: don't ask again until next time.
+                missing.forEach(id => this._triedIcons.add(id));
+                this._redraw(missing);
                 this._setRecent(this._recentIds);
             }
         } catch (error) {
@@ -237,10 +248,39 @@ export class AppsTab {
         if (!this.apps.length)
             return;
         const apps = visibleApps(this.apps, this.search.text, settings.favourites);
-        this.model.splice(0, this.model.n_items, apps.map(app => new AppItem(app)));
+        this.model.splice(0, this.model.n_items,
+            apps.slice(0, this._limit).map(app => new AppItem(app)));
+        this._updateMore(apps.length);
         this._message.label = 'No apps match your search';
         this._stack.visible_child_name = apps.length ? 'apps' : 'message';
         this._updateRecent();
+    }
+
+    /** Adds to the end, so the grid doesn't jump back to the top. */
+    _showMore() {
+        const apps = visibleApps(this.apps, this.search.text, settings.favourites);
+        this._limit += PAGE;
+        const shown = this.model.n_items;
+        this.model.splice(shown, 0, apps.slice(shown, this._limit).map(app => new AppItem(app)));
+        this._updateMore(apps.length);
+    }
+
+    _updateMore(total) {
+        const left = total - this.model.n_items;
+        this._more.visible = left > 0;
+        this._more.label = `Show more (${left})`;
+    }
+
+    _items() {
+        return Array.from({length: this.model.n_items}, (_, i) => this.model.get_item(i));
+    }
+
+    /** Draws some apps again, now that they have an icon. */
+    _redraw(ids) {
+        this._items().forEach(({app}, i) => {
+            if (ids.includes(app.id))
+                this.model.splice(i, 1, [new AppItem(app)]);
+        });
     }
 
     toggleFavourite({id}) {

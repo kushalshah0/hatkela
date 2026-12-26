@@ -6,6 +6,10 @@ import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
 import {CACHE_DIR} from './config.js';
+import {moreButton, withMore} from './more.js';
+
+const PAGE = 24;
+const KEPT = 240; // Previews that stay on this computer
 
 const PhotoItem = GObject.registerClass(class PhotoItem extends GObject.Object {
     constructor(photo, preview) {
@@ -15,10 +19,12 @@ const PhotoItem = GObject.registerClass(class PhotoItem extends GObject.Object {
     }
 });
 
-/** The phone's newest photos. Clicking one saves it and opens it. */
+/** The phone's photos, newest first. Clicking one saves it and opens it. */
 export class PhotosTab {
     constructor(toast) {
         this._toast = toast;
+        this._shown = PAGE;
+        this._all = [];
         this._model = new Gio.ListStore({item_type: PhotoItem.$gtype});
 
         const factory = new Gtk.SignalListItemFactory();
@@ -43,34 +49,90 @@ export class PhotosTab {
         });
         this.widget = new Gtk.Stack({vexpand: true});
         this.widget.add_named(this._message, 'message');
-        this.widget.add_named(new Gtk.ScrolledWindow({
-            child: grid, hscrollbar_policy: Gtk.PolicyType.NEVER,
-        }), 'photos');
+        this._more = moreButton(() => this._showMore());
+        this.widget.add_named(withMore(grid, this._more), 'photos');
     }
 
     async load(phone) {
-        if (phone.id !== this._phone?.id)
+        if (phone.id !== this._phone?.id) {
             this._model.remove_all();
+            this._shown = PAGE;
+            this._all = [];
+            this._more.visible = false;
+        }
         this._phone = phone;
         if (!this._model.n_items)
-            this._show('Reading photos from your phone…');
+            this._showLast();
         try {
             const photos = await Adb.listPhotos(phone.serial);
-            const dir = `${CACHE_DIR}/previews-${phone.id.replace(/[^\w.-]/g, '_')}`;
-            const previews = await Adb.getPreviews(phone.serial, photos, dir);
             if (phone !== this._phone)
                 return;
-            const items = photos.filter(photo => previews.has(photo.id))
-                .map(photo => new PhotoItem(photo, previews.get(photo.id)));
-            this._model.splice(0, this._model.n_items, items);
-            if (items.length)
-                this.widget.visible_child_name = 'photos';
-            else
-                this._show('No photos found');
+            this._all = photos;
+            await this._fill();
+            Adb.keepPreviews(photos.slice(0, Math.max(KEPT, this._shown)), this._dir);
+            GLib.file_set_contents(this._lastPath, JSON.stringify(photos.slice(0, PAGE)));
         } catch (error) {
             logError(error);
             if (phone === this._phone && !this._model.n_items)
                 this._show('Couldn’t read the photos. Open this tab again to retry.');
+        }
+    }
+
+    get _dir() {
+        return `${CACHE_DIR}/previews-${this._phone.id.replace(/[^\w.-]/g, '_')}`;
+    }
+
+    get _lastPath() {
+        return `${this._dir}.json`;
+    }
+
+    /** The photos from last time, while the phone is being asked. */
+    _showLast() {
+        this._show('Reading photos from your phone…');
+        try {
+            const photos = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(this._lastPath)[1]));
+            this._setItems(photos.map(photo => new PhotoItem(photo, `${this._dir}/${photo.id}.jpg`))
+                .filter(({preview}) => GLib.file_test(preview, GLib.FileTest.EXISTS)));
+        } catch {
+            // The first time with this phone.
+        }
+    }
+
+    /** Shows the first photos, as many as asked for so far. */
+    async _fill() {
+        const {_phone: phone, _shown: shown} = this;
+        const photos = this._all.slice(0, shown);
+        const previews = await Adb.getPreviews(phone.serial, photos, this._dir);
+        if (phone !== this._phone || shown !== this._shown)
+            return;
+        this._setItems(photos.filter(photo => previews.has(photo.id))
+            .map(photo => new PhotoItem(photo, previews.get(photo.id))));
+        this._more.visible = shown < this._all.length;
+        this._more.label = `Show more (${(this._all.length - shown).toLocaleString()})`;
+        if (!this._model.n_items)
+            this._show('No photos found');
+    }
+
+    /** Leaves the photos that stay in place, so the grid doesn't jump. */
+    _setItems(items) {
+        let same = 0;
+        while (same < items.length && this._model.get_item(same)?.photo.id === items[same].photo.id)
+            same++;
+        this._model.splice(same, this._model.n_items - same, items.slice(same));
+        if (items.length)
+            this.widget.visible_child_name = 'photos';
+    }
+
+    async _showMore() {
+        this._shown += PAGE;
+        this._more.label = 'Reading photos…';
+        try {
+            await this._fill();
+        } catch (error) {
+            logError(error);
+            this._shown -= PAGE;
+            this._more.label = 'Show more';
+            this._toast('Couldn’t read more photos');
         }
     }
 

@@ -169,9 +169,10 @@ export async function download(serial, remote, dir) {
 
 const PHOTOS = 'content://media/external/images/media';
 
+/** All photos, newest first. */
 export async function listPhotos(serial) {
     return parsePhotos(await shell(serial,
-        `content query --uri ${PHOTOS} --projection _id:_data --sort "date_added DESC" | head -60`));
+        `content query --uri ${PHOTOS} --projection _id:_data --sort "date_added DESC"`));
 }
 
 /** Small copies of the photos, as a map of photo id to file. */
@@ -190,22 +191,25 @@ export async function getPreviews(serial, photos, dir) {
         await saveOutput(serial, ['content', 'read', '--uri', `${PHOTOS}/${id}/thumbnail`],
             file(id)).catch(logError);
     }
+    const lacking = new Set(missing());
+    return new Map(photos.filter(photo => !lacking.has(photo)).map(({id}) => [id, file(id)]));
+}
 
-    // Forget previews of photos that are no longer listed.
+/** Deletes the previews of all but these photos. */
+export function keepPreviews(photos, dir) {
     const keep = new Set(photos.map(({id}) => `${id}.jpg`));
     for (const info of Gio.File.new_for_path(dir)
         .enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null)) {
         if (!keep.has(info.get_name()))
             GLib.unlink(`${dir}/${info.get_name()}`);
     }
-    const lacking = new Set(missing());
-    return new Map(photos.filter(photo => !lacking.has(photo)).map(({id}) => [id, file(id)]));
 }
 
-/** The newest 500 text messages. */
-export async function getMessages(serial) {
+/** The newest text messages. */
+export async function getMessages(serial, count) {
     return parseMessages(await shell(serial,
-        'content query --uri content://sms --projection thread_id:address:date:type:read:body --sort "date DESC LIMIT 500"'));
+        'content query --uri content://sms --projection thread_id:address:date:type:read:body ' +
+        `--sort "date DESC LIMIT ${count}"`));
 }
 
 export async function getContacts(serial) {
