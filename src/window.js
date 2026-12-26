@@ -237,6 +237,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             [Gtk.ToggleButton, 'Webcam', 'camera-web-symbolic', 'win.webcam'],
             [Gtk.ToggleButton, 'Ring', 'alarm-symbolic', 'win.ring'],
             [Gtk.ToggleButton, 'Silent', 'notifications-disabled-symbolic', 'win.silent'],
+            [Gtk.Button, 'Lock', 'system-lock-screen-symbolic', 'win.lock'],
         ].forEach(([Button, label, icon, action], i, {length}) => {
             const child = new Adw.ButtonContent({label, icon_name: icon});
             if (action === 'win.record')
@@ -357,6 +358,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('screenshot', () => this._screenshot()),
             add('send', () => this._sendFiles()),
             add('link', () => this._linkDialog()),
+            add('lock', () => this._lock()),
             add('install', () => this._chooseApp()),
             add('refresh', () => this._apps.refresh()),
         ];
@@ -803,6 +805,16 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         } finally {
             this._webcam = null;
             this._webcamAction.state = GLib.Variant.new_boolean(false);
+        }
+    }
+
+    async _lock() {
+        try {
+            await Adb.lock(this._phone.serial);
+            this._toast('Phone locked');
+        } catch (error) {
+            logError(error);
+            this._toast('Couldn’t lock the phone');
         }
     }
 

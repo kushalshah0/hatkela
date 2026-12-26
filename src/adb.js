@@ -257,6 +257,12 @@ export async function installApp(serial, path) {
         throw new Error(output.trim());
 }
 
+/** Presses the power button, which locks at once, unless the screen is off already. */
+export async function lock(serial) {
+    await shell(serial,
+        'if dumpsys power | grep mWakefulness=Awake >/dev/null; then input keyevent KEYCODE_POWER; fi');
+}
+
 export async function wake(serial) {
     await shell(serial, 'input keyevent KEYCODE_WAKEUP');
 }

@@ -43,6 +43,7 @@ case "$*" in
     printf "\\$(printf %03o $((size / 256)))\\$(printf %03o $((size % 256)))"; cat "$PALMDECK_TEST_LOG.png";;
   *"dumpsys notification"*) cat "$(dirname "$0")/notifications.txt";;
   *set_dnd*) echo 'Unknown command'; exit 1;;
+  *KEYCODE_POWER*) touch "$PALMDECK_TEST_LOG.locked";;
   *TIMER*) echo "$*" >> "$PALMDECK_TEST_LOG.ring";;
   *screencap*) printf 'PNG';;
   pair*) read -r code; [ "$code" = 123456 ] && echo "Successfully paired to $2" || { echo Failed; exit 1; };;

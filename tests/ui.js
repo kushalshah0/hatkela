@@ -124,6 +124,9 @@ async function test() {
     check('webcam off', await until(() => !win._webcamAction.state.unpack()) && toasts.at(-1) === 'Webcam off', toasts.at(-1));
     win._mediaRow.get_last_child().emit('clicked');
     check('next song', await until(() => text('sent').includes('media_session dispatch next')), text('sent'));
+    win.lookup_action('lock').activate(null);
+    check('locks', await until(() => toasts.at(-1) === 'Phone locked') &&
+        GLib.file_test(`${GLib.getenv('PALMDECK_TEST_LOG')}.locked`, GLib.FileTest.EXISTS), toasts.at(-1));
     const link = win._linkDialog();
     check('needs a link', !link.dialog.get_response_enabled('open'));
     link.entry.text = "example.com/it's";
