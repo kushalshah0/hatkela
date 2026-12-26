@@ -75,6 +75,12 @@ export function parseStorage(text) {
     return line && {total: Number(line[1]) * 1024, free: Number(line[2]) * 1024};
 }
 
+/** Do Not Disturb, from "zen=<mode>": 0 is off, anything else is a kind of on. */
+export function parseSilent(text) {
+    const mode = text.match(/^zen=(\d)/m);
+    return mode && mode[1] !== '0';
+}
+
 /** `cmd media_session volume --get` */
 export function parseVolume(text) {
     const volume = text.match(/volume is (\d+) in range \[\d+\.\.(\d+)\]/);

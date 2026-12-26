@@ -77,6 +77,19 @@ async function test() {
         `${GLib.getenv('HATKELA_TEST_LOG')}.volume`)[1]).match(/\d+$/gm).join();
     check('dragging the volume sends the first and last', sent === '7,9', sent);
 
+    win._ring.activate(null);
+    await wait(200);
+    check('rings', win._ring.state.unpack());
+    win._ring.activate(null);
+    await wait(200);
+    const rings = new TextDecoder().decode(GLib.file_get_contents(
+        `${GLib.getenv('HATKELA_TEST_LOG')}.ring`)[1]).match(/SET_TIMER|DISMISS_TIMER/g).join();
+    check('stops ringing', !win._ring.state.unpack() && rings === 'SET_TIMER,DISMISS_TIMER', rings);
+    win._silent.activate(null);
+    await wait(300);
+    check('undoes a refused switch', !win._silent.state.unpack() &&
+        toasts.at(-1) === 'The phone didn’t accept that', toasts.at(-1));
+
     const app_ = name => win._apps.find(({name: n}) => n === name);
     win._toggleFavourite(app_('WhatsApp'));
     check('favourite moves to top', names(win)[0] === 'WhatsApp');

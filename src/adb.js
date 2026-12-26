@@ -3,7 +3,8 @@ import GLib from 'gi://GLib';
 
 import {ADB} from './config.js';
 import {
-    networkPrefix, parseBattery, parseDevices, parseServices, parseStorage, parseVolume, takeMessages,
+    networkPrefix, parseBattery, parseDevices, parseServices, parseSilent, parseStorage,
+    parseVolume, takeMessages,
 } from './parse.js';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
@@ -80,19 +81,37 @@ export async function getInfo(serial) {
     };
 }
 
-/** Battery, storage and media volume. Each is null if the phone can't say. */
+/** Battery, storage, media volume and Do Not Disturb. Each is null if the phone can't say. */
 export async function getStatus(serial) {
     const output = await shell(serial,
-        'dumpsys battery; df -k /sdcard; cmd media_session volume --stream 3 --get; true');
+        'dumpsys battery; df -k /sdcard; cmd media_session volume --stream 3 --get; echo zen=$(settings get global zen_mode)');
     return {
         battery: parseBattery(output),
         storage: parseStorage(output),
         volume: parseVolume(output),
+        silent: parseSilent(output),
     };
 }
 
 export async function setVolume(serial, level) {
     await shell(serial, `cmd media_session volume --stream 3 --set ${level}`);
+}
+
+export async function setSilent(serial, silent) {
+    await shell(serial, `cmd notification set_dnd ${silent ? 'on' : 'off'}`);
+}
+
+/**
+ * Rings with a one-second timer in the phone's clock app: it uses the alarm
+ * sound, so it is heard even when the phone is on silent.
+ */
+export async function setRinging(serial, ringing) {
+    const extra = 'android.intent.extra.alarm';
+    const output = await shell(serial, ringing
+        ? `am start -a android.intent.action.SET_TIMER --ei ${extra}.LENGTH 1 --ez ${extra}.SKIP_UI true --es ${extra}.MESSAGE Hatkela`
+        : 'am start -a android.intent.action.DISMISS_TIMER');
+    if (output.includes('Error'))
+        throw new Error('The phone’s clock app did not answer');
 }
 
 export async function sendFile(serial, path) {

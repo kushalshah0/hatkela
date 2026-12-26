@@ -171,17 +171,19 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             css_classes: ['pill', 'suggested-action'],
         });
 
-        const tools = new Gtk.Box({spacing: 6, halign: Gtk.Align.CENTER});
-        for (const [label, icon, action] of [
-            ['Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
-            ['Send files', 'document-send-symbolic', 'win.send'],
-        ]) {
-            tools.append(new Gtk.Button({
-                child: new Adw.ButtonContent({label, icon_name: icon}),
-                action_name: action,
-                css_classes: ['flat'],
-            }));
-        }
+        const tools = new Gtk.Grid({
+            column_spacing: 6, row_spacing: 6, column_homogeneous: true, halign: Gtk.Align.CENTER,
+        });
+        [
+            [Gtk.Button, 'Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
+            [Gtk.Button, 'Send files', 'document-send-symbolic', 'win.send'],
+            [Gtk.ToggleButton, 'Ring', 'alarm-symbolic', 'win.ring'],
+            [Gtk.ToggleButton, 'Silent', 'notifications-disabled-symbolic', 'win.silent'],
+        ].forEach(([Button, label, icon, action], i) => tools.attach(new Button({
+            child: new Adw.ButtonContent({label, icon_name: icon}),
+            action_name: action,
+            css_classes: ['flat'],
+        }), i % 2, Math.floor(i / 2), 1, 1));
 
         this._volume = new Gtk.Scale({
             adjustment: new Gtk.Adjustment({step_increment: 1, page_increment: 1}),
@@ -294,6 +296,16 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('refresh', () => this._refreshApps()),
         ];
         add('pair', () => this._pairDialog());
+
+        const addSwitch = (name, apply) => {
+            const action = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(false));
+            action.connect('activate', () => this._switch(action, apply));
+            this.add_action(action);
+            this._phoneActions.push(action);
+            return action;
+        };
+        this._ring = addSwitch('ring', Adb.setRinging);
+        this._silent = addSwitch('silent', Adb.setSilent);
 
         const quality = Gio.SimpleAction.new_stateful('quality',
             new GLib.VariantType('s'), GLib.Variant.new_string(settings.quality));
@@ -438,8 +450,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
         this._name.label = phone.name;
         this._connection = phone.serial === phone.id ? 'USB' : 'Wi-Fi';
-        if (changed)
+        if (changed) {
             this._status = null;
+            this._ring.state = GLib.Variant.new_boolean(false);
+        }
         this._showStatus();
         this._updateStatus();
         if (this._connection === 'Wi-Fi')
@@ -469,9 +483,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     }
 
     _showStatus() {
-        const {battery, storage, volume} = this._status ?? {};
+        const {battery, storage, volume, silent} = this._status ?? {};
         this._details.label = this._connection + (battery
             ? ` · Battery ${battery.level}%${battery.charging ? ', charging' : ''}` : '');
+
+        this._silent.state = GLib.Variant.new_boolean(Boolean(silent));
 
         this._volumeRow.visible = Boolean(volume) && !this._narrow;
         if (volume && this._newVolume === undefined) {
@@ -563,6 +579,21 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             });
         } catch (error) {
             this._toast(error.message);
+        }
+    }
+
+    /** Flips a phone setting, and flips it back if the phone refuses. */
+    async _switch(action, apply) {
+        const on = !action.state.unpack();
+        action.state = GLib.Variant.new_boolean(on);
+        try {
+            await apply(this._phone.serial, on);
+            if (action === this._silent && this._status)
+                this._status.silent = on;
+        } catch (error) {
+            logError(error);
+            action.state = GLib.Variant.new_boolean(!on);
+            this._toast('The phone didn’t accept that');
         }
     }
 

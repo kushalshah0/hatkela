@@ -10,8 +10,10 @@ case "$*" in
     [ -e "$HATKELA_TEST_LOG.asked" ] || { touch "$HATKELA_TEST_LOG.asked"; echo "error: closed"; exit 1; }
     printf 'FAKE1\nSM-A176B\n36\nGalaxy A17 5G\n';;
   *battery*) printf '  USB powered: true\n  level: 81\n'
-    printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n[V] volume is 5 in range [0..15]\n';;
+    printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n[V] volume is 5 in range [0..15]\nzen=0\n';;
   *"--set "*) echo "$*" >> "$HATKELA_TEST_LOG.volume"; sleep 0.3;;
+  *set_dnd*) echo 'Unknown command'; exit 1;;
+  *TIMER*) echo "$*" >> "$HATKELA_TEST_LOG.ring";;
   *screencap*) printf 'PNG';;
   pair*) read -r code; [ "$code" = 123456 ] && echo "Successfully paired to $2" || { echo Failed; exit 1; };;
   "mdns check") [ -e "$HATKELA_TEST_LOG.server" ] && echo "mdns daemon version [fake]";;
