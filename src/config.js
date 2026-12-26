@@ -1,0 +1,14 @@
+import GLib from 'gi://GLib';
+
+export const APP_NAME = 'Hatkela';
+export const APP_ID = 'io.github.kushalshah0.Hatkela';
+
+const root = GLib.path_get_dirname(GLib.path_get_dirname(
+    GLib.filename_from_uri(import.meta.url)[0]));
+
+const scrcpyDir = GLib.getenv('HATKELA_SCRCPY_DIR') ?? `${root}/vendor/scrcpy`;
+export const ADB = `${scrcpyDir}/adb`;
+export const SCRCPY = `${scrcpyDir}/scrcpy`;
+
+export const CONFIG_DIR = `${GLib.get_user_config_dir()}/hatkela`;
+export const CACHE_DIR = `${GLib.get_user_cache_dir()}/hatkela`;
