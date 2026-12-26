@@ -8,7 +8,9 @@ import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
 import {APP_NAME} from './config.js';
+import {FilesTab} from './files.js';
 import {pairingAddress, visibleApps} from './parse.js';
+import {PhotosTab} from './photos.js';
 import {cachedApps, loadApps, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
 
@@ -124,7 +126,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const line = new Gtk.Separator({orientation: Gtk.Orientation.VERTICAL});
         const panel = this._buildPhonePanel();
         this._panes = new Gtk.Box();
-        for (const child of [panel, line, this._buildAppsPane()])
+        for (const child of [panel, line, this._buildTabs()])
             this._panes.append(child);
 
         // In a narrow window, stack the panes and keep only the essentials.
@@ -219,6 +221,32 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     }
 
     /** Right: what you are browsing. */
+    _buildTabs() {
+        const toast = (title, path) => this._toast(title, path);
+        this._photos = new PhotosTab(toast);
+        this._files = new FilesTab(toast);
+        this._tabs = new Adw.ViewStack({vexpand: true});
+        this._tabs.add_titled_with_icon(this._buildAppsPane(), 'apps', 'Apps', 'view-app-grid-symbolic');
+        this._tabs.add_titled_with_icon(this._photos.widget, 'photos', 'Photos', 'image-x-generic-symbolic');
+        this._tabs.add_titled_with_icon(this._files.widget, 'files', 'Files', 'folder-symbolic');
+        this._tabs.connect('notify::visible-child', () => this._loadTab());
+
+        const pane = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, hexpand: true});
+        pane.append(new Adw.ViewSwitcher({
+            stack: this._tabs, policy: Adw.ViewSwitcherPolicy.WIDE,
+            halign: Gtk.Align.CENTER, margin_top: 6,
+        }));
+        pane.append(this._tabs);
+        return pane;
+    }
+
+    /** Photos and files are only read when their tab is open. */
+    _loadTab() {
+        const tab = {photos: this._photos, files: this._files}[this._tabs.visible_child_name];
+        if (tab && this._phone)
+            tab.load(this._phone);
+    }
+
     _buildAppsPane() {
         this._search = new Gtk.SearchEntry({
             placeholder_text: 'Search phone apps',
@@ -326,9 +354,18 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this.add_action(screenOff);
     }
 
-    _toast(title) {
-        if (!this._closed)
-            this._toasts.add_toast(new Adw.Toast({title, use_markup: false}));
+    /** With a path, the message gets a button that opens that file. */
+    _toast(title, path = null) {
+        if (this._closed)
+            return;
+        const toast = new Adw.Toast({title, use_markup: false});
+        if (path) {
+            toast.button_label = 'Open';
+            toast.connect('button-clicked', () => new Gtk.FileLauncher({
+                file: Gio.File.new_for_path(path),
+            }).launch(this, null, null));
+        }
+        this._toasts.add_toast(toast);
     }
 
     // --- Phones ---
@@ -441,6 +478,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
     _selectPhone(phone) {
         const changed = phone?.id !== this._phone?.id;
+        const serialChanged = phone?.serial !== this._phone?.serial;
         this._phone = phone;
         for (const action of this._phoneActions)
             action.enabled = Boolean(phone);
@@ -458,6 +496,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._updateStatus();
         if (this._connection === 'Wi-Fi')
             this._rememberAddress(phone).catch(logError);
+        if (changed || serialChanged)
+            this._loadTab();
         if (changed) {
             this._apps = cachedApps(phone.id) ?? [];
             if (this._apps.length)
@@ -600,7 +640,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     async _screenshot() {
         try {
             const path = await Adb.takeScreenshot(this._phone.serial);
-            this._toast(`Saved ${GLib.path_get_basename(path)} in Pictures`);
+            this._toast(`Saved ${GLib.path_get_basename(path)} in Pictures`, path);
         } catch (error) {
             this._toast(error.message);
         }

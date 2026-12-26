@@ -111,6 +111,33 @@ async function test() {
     check('search filters', await until(() => names(win).join() === 'Maps'));
     win._search.text = '';
 
+    const {_photos: photos, _files: files} = win;
+    check('photos wait for their tab', photos._model.n_items === 0);
+    win._tabs.visible_child_name = 'photos';
+    check('photos, with one preview made separately', await until(() => photos._model.n_items === 3));
+    await wait(300);
+    await shoot(win, 'photos');
+    win._tabs.visible_child_name = 'files';
+    const fileNames = () => Array.from({length: files._model.n_items}, (_, i) => files._model.get_item(i).file.name).join();
+    check('files, folders first', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());
+    await files._go('/sdcard/My Music');
+    check('opens a folder', fileNames() === "song's.mp3" && files._up.sensitive, fileNames());
+    await wait(300);
+    await shoot(win, 'files');
+    const saveDir = GLib.dir_make_tmp('hatkela-XXXXXX');
+    const saved = [];
+    for (let i = 0; i < 2; i++)
+        saved.push(GLib.path_get_basename(await Adb.download('FAKE1', '/sdcard/a.b.txt', saveDir)));
+    check('never replaces a file here', saved.join() === 'a.b.txt,a.b (1).txt', saved.join());
+    for (const name of saved)
+        GLib.unlink(`${saveDir}/${name}`);
+    GLib.rmdir(saveDir);
+    await files.send(['/tmp/x y.txt']);
+    const pushed = new TextDecoder().decode(GLib.file_get_contents(
+        `${GLib.getenv('HATKELA_TEST_LOG')}.push`)[1]).trim();
+    check('sends into the open folder', pushed === '/tmp/x y.txt /sdcard/My Music/', pushed);
+    win._tabs.visible_child_name = 'apps';
+
     Gtk.Widget.prototype.activate_action.call(win, 'win.open-phone', null);
     win._open(app_('Camera'));
     win._open(app_('Chrome'));

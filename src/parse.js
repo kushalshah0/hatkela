@@ -75,6 +75,20 @@ export function parseStorage(text) {
     return line && {total: Number(line[1]) * 1024, free: Number(line[2]) * 1024};
 }
 
+/** `content query` on the phone's images, projecting _id:_data. */
+export function parsePhotos(text) {
+    return [...text.matchAll(/^Row: \d+ _id=(\d+), _data=(.+?)\r?$/gm)]
+        .map(([, id, path]) => ({id, path}));
+}
+
+/** `ls -lp`, folders first. */
+export function parseFiles(text) {
+    return [...text.matchAll(/^[-dl]\S+\s+\d+\s+\S+\s+\S+\s+(\d+) \d{4}-\d\d-\d\d \d\d:\d\d (.+?)(\/?)\r?$/gm)]
+        .map(([, size, name, slash]) => ({name, folder: slash === '/', size: Number(size)}))
+        .sort((a, b) => b.folder - a.folder ||
+            a.name.localeCompare(b.name, undefined, {numeric: true}));
+}
+
 /** Do Not Disturb, from "zen=<mode>": 0 is off, anything else is a kind of on. */
 export function parseSilent(text) {
     const mode = text.match(/^zen=(\d)/m);

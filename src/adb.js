@@ -3,8 +3,8 @@ import GLib from 'gi://GLib';
 
 import {ADB} from './config.js';
 import {
-    networkPrefix, parseBattery, parseDevices, parseServices, parseSilent, parseStorage,
-    parseVolume, takeMessages,
+    networkPrefix, parseBattery, parseDevices, parseFiles, parsePhotos, parseServices,
+    parseSilent, parseStorage, parseVolume, takeMessages,
 } from './parse.js';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
@@ -114,8 +114,75 @@ export async function setRinging(serial, ringing) {
         throw new Error('The phone’s clock app did not answer');
 }
 
-export async function sendFile(serial, path) {
-    await adb('-s', serial, 'push', path, '/sdcard/Download/');
+/** Quotes a name for the phone's shell. */
+const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
+
+export async function listFiles(serial, path) {
+    return parseFiles(await shell(serial, `cd ${quote(path)} && { ls -lp 2>/dev/null; true; }`));
+}
+
+export async function sendFile(serial, path, folder = '/sdcard/Download/') {
+    await adb('-s', serial, 'push', path, folder);
+}
+
+/** Copies a file from the phone into a folder here, without replacing any. */
+export async function download(serial, remote, dir) {
+    const name = GLib.path_get_basename(remote);
+    const [, base, extension] = name.match(/^(.+?)(\.[^.]*)?$/);
+    let path = `${dir}/${name}`;
+    for (let i = 1; GLib.file_test(path, GLib.FileTest.EXISTS); i++)
+        path = `${dir}/${base} (${i})${extension ?? ''}`;
+    await adb('-s', serial, 'pull', remote, path);
+    return path;
+}
+
+const PHOTOS = 'content://media/external/images/media';
+
+export async function listPhotos(serial) {
+    return parsePhotos(await shell(serial,
+        `content query --uri ${PHOTOS} --projection _id:_data --sort "date_added DESC" | head -60`));
+}
+
+/** Small copies of the photos, as a map of photo id to file. */
+export async function getPreviews(serial, photos, dir) {
+    GLib.mkdir_with_parents(dir, 0o700);
+    const file = id => `${dir}/${id}.jpg`;
+    const missing = () => photos.filter(({id}) => !GLib.file_test(file(id), GLib.FileTest.EXISTS));
+
+    // The phone keeps previews of most photos: copy those in one go. This
+    // fails if any is missing, so the rest are made one by one below.
+    if (missing().length) {
+        await adb('-s', serial, 'pull',
+            ...missing().map(({id}) => `/sdcard/Pictures/.thumbnails/${id}.jpg`), dir).catch(() => {});
+    }
+    for (const {id} of missing()) {
+        await saveOutput(serial, ['content', 'read', '--uri', `${PHOTOS}/${id}/thumbnail`],
+            file(id)).catch(logError);
+    }
+
+    // Forget previews of photos that are no longer listed.
+    const keep = new Set(photos.map(({id}) => `${id}.jpg`));
+    for (const info of Gio.File.new_for_path(dir)
+        .enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null)) {
+        if (!keep.has(info.get_name()))
+            GLib.unlink(`${dir}/${info.get_name()}`);
+    }
+    const lacking = new Set(missing());
+    return new Map(photos.filter(photo => !lacking.has(photo)).map(({id}) => [id, file(id)]));
+}
+
+/** Runs a command on the phone and saves its raw output, unless it is empty. */
+async function saveOutput(serial, command, path) {
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_SILENCE});
+    launcher.set_stdout_file_path(path);
+    try {
+        await launcher.spawnv([ADB, '-s', serial, 'exec-out', ...command]).wait_check_async(null);
+        if (Gio.File.new_for_path(path).query_info('standard::size', 0, null).get_size() === 0)
+            throw new Error('The phone sent nothing');
+    } catch (error) {
+        GLib.unlink(path);
+        throw error;
+    }
 }
 
 export async function takeScreenshot(serial) {
@@ -123,15 +190,7 @@ export async function takeScreenshot(serial) {
         GLib.get_home_dir();
     const time = GLib.DateTime.new_now_local().format('%Y-%m-%d %H-%M-%S');
     const path = `${dir}/Phone ${time}.png`;
-    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_SILENCE});
-    launcher.set_stdout_file_path(path);
-    try {
-        await launcher.spawnv([ADB, '-s', serial, 'exec-out', 'screencap', '-p'])
-            .wait_check_async(null);
-    } catch {
-        GLib.unlink(path);
-        throw new Error('The phone did not send a screenshot');
-    }
+    await saveOutput(serial, ['screencap', '-p'], path);
     return path;
 }
 

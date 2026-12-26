@@ -12,6 +12,15 @@ case "$*" in
   *battery*) printf '  USB powered: true\n  level: 81\n'
     printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n[V] volume is 5 in range [0..15]\nzen=0\n';;
   *"--set "*) echo "$*" >> "$HATKELA_TEST_LOG.volume"; sleep 0.3;;
+  *"content query"*) for i in 3 2 1; do echo "Row: 0 _id=$i, _data=/storage/emulated/0/DCIM/photo $i.jpg"; done;;
+  *"content read"*) base64 -d < "$(dirname "$0")/photo.txt";;
+  *" pull "*.thumbnails*) # Photo 1 has no preview, so it needs the slower way.
+    for dir; do :; done
+    for i in 3 2; do base64 -d < "$(dirname "$0")/photo.txt" > "$dir/$i.jpg"; done; exit 1;;
+  *" pull "*) echo "$4" > "$5";;
+  *" push "*) echo "$4 $5" >> "$HATKELA_TEST_LOG.push";;
+  *"cd '/sdcard/My Music'"*) echo "-rw-rw---- 1 u0_a1 media_rw 2048 2026-01-02 10:00 song's.mp3";;
+  *"cd '/sdcard'"*) printf '%s\n' "-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 notes.txt" "drwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/";;
   *set_dnd*) echo 'Unknown command'; exit 1;;
   *TIMER*) echo "$*" >> "$HATKELA_TEST_LOG.ring";;
   *screencap*) printf 'PNG';;

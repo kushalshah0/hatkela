@@ -26,6 +26,11 @@ check('battery', P.parseBattery('  AC powered: false\n  USB powered: true\n  lev
 check('no battery', P.parseBattery('error'), null);
 check('storage', P.parseStorage('Filesystem     1K-blocks     Used Available Use% Mounted on\n/dev/fuse      1000 400 600  40% /storage/emulated\n'),
     {total: 1024000, free: 614400});
+check('photos', P.parsePhotos('Row: 0 _id=12, _data=/storage/emulated/0/DCIM/a, b.jpg\r\nRow: 1 _id=9, _data=/storage/emulated/0/x.png\n'),
+    [{id: '12', path: '/storage/emulated/0/DCIM/a, b.jpg'}, {id: '9', path: '/storage/emulated/0/x.png'}]);
+check('files', P.parseFiles("total 8\n-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 it's 10.txt\n-rw-rw---- 1 u0_a1 media_rw 5 2026-01-02 10:00 it's 9.txt\ndrwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/\n"),
+    [{name: 'My Music', folder: true, size: 3452}, {name: "it's 9.txt", folder: false, size: 5},
+        {name: "it's 10.txt", folder: false, size: 12}]);
 check('silent', ['zen=0', 'zen=2', 'zen=null'].map(P.parseSilent), [false, true, null]);
 check('volume', P.parseVolume('[V] Connecting to AudioService\n[V] volume is 5 in range [0..15]\n'), {level: 5, max: 15});
 check('no volume', P.parseVolume('cmd: not found'), null);
