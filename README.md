@@ -4,7 +4,13 @@ See and control your Android phone from Linux. *Hatkela* (हत्केला)
 
 Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
-## Run
+## Install
+
+On Ubuntu 24.04 or newer (64-bit Intel or AMD), download the `.deb` from [Releases](https://github.com/kushalshah0/hatkela/releases) and run:
+
+    sudo apt install ./hatkela_*_amd64.deb
+
+## Run from source
 
 Needs GJS, GTK 4 and libadwaita 1.5 or newer (Ubuntu 24.04 has them).
 
@@ -18,3 +24,9 @@ On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on
 
     gjs -m tests/parse.js     # reading adb and scrcpy output
     tests/ui.sh               # the window, with a fake phone
+
+## Package
+
+    ./scripts/build-deb.sh 0.1.0   # writes dist/hatkela_0.1.0_amd64.deb
+
+GitHub Actions tests and builds the same package on every push to `main`. Pushing a tag such as `v0.1.0` publishes it as a release.
