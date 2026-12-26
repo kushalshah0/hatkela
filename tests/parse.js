@@ -78,6 +78,9 @@ check('quiet updates', ['0,1,NULL]', '1,1,NULL]'].map(end =>
 check('calls', [sim(0, '1') + sim(1, '+977 98'), sim(0, '1') + sim(2, ''), sim(0, '55') + sim(0, ''), ''].map(P.parseCall),
     [{state: 'ringing', number: '+977 98'}, {state: 'active', number: ''}, {state: 'idle', number: ''}, {state: 'idle', number: ''}]);
 check('file names', [' a b.txt ', 'a/b', '..', ' ', '.hidden'].map(P.fileName), ['a b.txt', null, null, null, '.hidden']);
+check('notification buttons', P.addButtons([{key: '0|a|1|null|5'}, {key: '0|b'}], '1\treply\t0|a|1|null|5\tReply to Asha\n2\tpress\t0|a|1|null|5\tMark as read\n0\topen\t0|b\tx\n')
+    .map(({buttons}) => buttons.map(({number, isReply, label}) => [number, isReply, label])),
+[[[1, true, 'Reply to Asha'], [2, false, 'Mark as read']], []]);
 check('phone app outbox', P.parseOutbox("5 12/fit's b.txt\n9 13/t\n1 14/f../x\n").map(({id, size, isText, file, name}) => [id, size, isText, file, name]),
     [['12', 5, false, "fit's b.txt", "it's b.txt"], ['13', 9, true, 't', 'file'], ['14', 1, false, 'f../x', '_x']]);
 check('silent', ['zen=0', 'zen=2', 'zen=null'].map(P.parseSilent), [false, true, null]);

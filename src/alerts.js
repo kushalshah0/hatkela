@@ -3,11 +3,14 @@ import GLib from 'gi://GLib';
 
 import * as Adb from './adb.js';
 import {numberKey} from './parse.js';
+import {askReply} from './reply.js';
 
 const SETTLE_MS = 700; // Several notifications often arrive together
 const RINGING_SECONDS = 2;
 const MANY = 5; // From here, one message for all of them
 const LOW = 20;
+const BUTTONS = 3; // More don't fit in GNOME's notifications
+const ANSWERED_MS = 8000; // Apps show your own answer as if it were new
 
 const wait = seconds => new Promise(resolve =>
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, seconds * 1000, () => {
@@ -20,10 +23,11 @@ const wait = seconds => new Promise(resolve =>
  * desktop. The phone tells when something happens, so nothing is polled.
  */
 export class Alerts {
-    /** `page` has readNotifications(), readStatus(), isWatched(), app(id) and openApp(id). */
+    /** `page` has serial(), readNotifications(), readStatus(), isWatched(), app(id) and openApp(id). */
     constructor(application, page) {
         this._application = application;
         this._page = page;
+        this._pressed = new Map();
 
         const open = new Gio.SimpleAction({name: 'open-app', parameter_type: new GLib.VariantType('s')});
         open.connect('activate', (_action, id) => page.openApp(id.unpack()));
@@ -31,6 +35,9 @@ export class Alerts {
         const call = new Gio.SimpleAction({name: 'call', parameter_type: new GLib.VariantType('s')});
         call.connect('activate', (_action, answer) => this._answer(answer.unpack()));
         application.add_action(call);
+        const press = new Gio.SimpleAction({name: 'press', parameter_type: new GLib.VariantType('s')});
+        press.connect('activate', (_action, button) => this.press(JSON.parse(button.unpack())).catch(logError));
+        application.add_action(press);
     }
 
     /** Listens to this phone, or to none. */
@@ -93,19 +100,34 @@ export class Alerts {
                 this._application.withdraw_notification(key);
         }
         const fresh = list.filter(({key, quiet, once}) =>
-            !quiet && seen.get(key) !== this._seen.get(key) && !(once && seen.has(key)));
+            !quiet && !(Date.now() - this._pressed.get(key) < ANSWERED_MS) && seen.get(key) !== this._seen.get(key) && !(once && seen.has(key)));
         if (!fresh.length || this._page.isWatched())
             return;
         if (fresh.length >= MANY) {
             this._notify('many', `${fresh.length} new notifications`, `On ${this._phone.name}`);
             return;
         }
-        for (const {key, app, title, text} of fresh.reverse()) {
+        for (const {key, app, title, text, buttons} of fresh.reverse()) {
             const {name, icon} = this._page.app(app);
             this._notify(key, title || name, title ? `${text}\n${name}`.trim() : text, {
                 icon, open: app,
+                buttons: buttons.slice(0, BUTTONS).map(button =>
+                    [button.label, 'app.press', JSON.stringify({...button, title, text, name})]),
             });
         }
+    }
+
+    /** Presses a button of a notification on the phone. Asks for the answer first if it needs one. */
+    async press({isReply, title, text, name, ...button}) {
+        const serial = this._page.serial();
+        const send = async answer => {
+            this._pressed.set(button.key, Date.now());
+            await Adb.pressButton(serial, button, answer);
+            this._pressed.set(button.key, Date.now());
+        };
+        if (isReply)
+            return askReply(this._application, {title, text}, name, send);
+        return send();
     }
 
     battery(battery) {
@@ -143,7 +165,7 @@ export class Alerts {
                         const name = number && this._contacts?.get(numberKey(number));
                         this._notify('call', `${name || number || 'Unknown number'} is calling`,
                             name ? `${number} · ${phone.name}` : phone.name, {
-                                urgent: true, buttons: [['Silence', 'silence'], ['Decline', 'decline']],
+                                urgent: true, buttons: [['Silence', 'app.call', 'silence'], ['Decline', 'app.call', 'decline']],
                             });
                     }
                     shown = true;
@@ -179,8 +201,8 @@ export class Alerts {
             notification.set_default_action_and_target('app.open-app', GLib.Variant.new_string(open));
         if (urgent)
             notification.set_priority(Gio.NotificationPriority.URGENT);
-        for (const [label, answer] of buttons)
-            notification.add_button_with_target(label, 'app.call', GLib.Variant.new_string(answer));
+        for (const [label, action, target] of buttons)
+            notification.add_button_with_target(label, action, GLib.Variant.new_string(target));
         this._application.send_notification(id, notification);
     }
 }

@@ -3,10 +3,15 @@ import GLib from 'gi://GLib';
 
 import {ADB, ICON_HELPER} from './config.js';
 import {
-    namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
+    addButtons, namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
     parseMessages, parseNotifications, parseOutbox, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
     parseVolume, takeMessages,
 } from './parse.js';
+
+const PHONE_APP = 'io.github.kushalshah0.palmdeck';
+const APP_FILES = `/sdcard/Android/data/${PHONE_APP}/files`;
+const OUTBOX = `${APP_FILES}/outbox`;
+const BUTTONS = '--- PalmDeck buttons ---';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_async');
@@ -97,6 +102,32 @@ export async function getStatus(serial) {
 
 const RETRY_SECONDS = 30;
 
+const retryLater = () => new Promise(resolve => GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RETRY_SECONDS, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+
+/** Calls back with the lines that arrive together, until the stream ends. */
+export async function readLines(stream, onLines) {
+    const decoder = new TextDecoder();
+    let rest = [];
+    for (;;) {
+        const bytes = (await stream.read_bytes_async(65536, GLib.PRIORITY_DEFAULT, null)).toArray();
+        if (!bytes.length)
+            return;
+        const end = bytes.lastIndexOf(10);
+        if (end < 0) {
+            rest.push(...bytes);
+            continue;
+        }
+        const whole = new Uint8Array(rest.length + end);
+        whole.set(rest);
+        whole.set(bytes.subarray(0, end), rest.length);
+        rest = [...bytes.subarray(end + 1)];
+        onLines(decoder.decode(whole).split('\n'));
+    }
+}
+
 /**
  * Follows a part of the phone's log, so that the phone can tell when something
  * happens. Calls back once for each kind of event in what arrives together.
@@ -111,28 +142,17 @@ export class PhoneLog {
             this._process = Gio.Subprocess.new([ADB, ...command],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
             await this._read(parse, onEvent).catch(logError);
-            await new Promise(resolve => GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RETRY_SECONDS, () => {
-                resolve();
-                return GLib.SOURCE_REMOVE;
-            }));
+            await retryLater();
         }
     }
 
-    async _read(parse, onEvent) {
-        const stream = this._process.get_stdout_pipe();
-        const decoder = new TextDecoder();
-        let rest = '';
-        for (;;) {
-            const bytes = await stream.read_bytes_async(4096, GLib.PRIORITY_DEFAULT, null);
-            if (bytes.get_size() === 0)
-                return;
-            const lines = (rest + decoder.decode(bytes.toArray())).split('\n');
-            rest = lines.pop();
+    _read(parse, onEvent) {
+        return readLines(this._process.get_stdout_pipe(), lines => {
             for (const event of new Set(lines.map(parse))) {
                 if (event && !this._stopped)
                     onEvent(event);
             }
-        }
+        });
     }
 
     stop() {
@@ -183,8 +203,60 @@ export async function getRecentApps(serial) {
     return parseRecentApps(await shell(serial, 'dumpsys activity recents'));
 }
 
+/** With their buttons, if the phone app is there to press them. */
 export async function getNotifications(serial) {
-    return parseNotifications(await shell(serial, 'dumpsys notification --noredact'));
+    const output = await shell(serial,
+        `dumpsys notification --noredact; echo; echo '${BUTTONS}'; cat ${APP_FILES}/buttons 2>/dev/null; true`);
+    const [notifications, buttons] = output.split(`\n${BUTTONS}\n`);
+    return addButtons(parseNotifications(notifications), buttons ?? '');
+}
+
+/**
+ * Shares the clipboard with the phone. `onCopy` gets text copied there; `paste`
+ * puts text on the phone's clipboard.
+ */
+export class PhoneClipboard {
+    constructor(serial, onCopy) {
+        this._run(serial, onCopy).catch(logError);
+    }
+
+    async _run(serial, onCopy) {
+        const helper = '/data/local/tmp/palmdeck-clipboard.jar';
+        while (!this._stopped) {
+            try {
+                await adb('-s', serial, 'push', ICON_HELPER, helper);
+                if (this._stopped)
+                    return;
+                this._process = Gio.Subprocess.new([ADB, '-s', serial, 'shell',
+                    `CLASSPATH=${helper} exec app_process / Clipboard`],
+                Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+                await readLines(this._process.get_stdout_pipe(), lines => {
+                    for (const line of lines.map(text => text.trim())) {
+                        if (line && line !== 'ready' && !this._stopped)
+                            onCopy(new TextDecoder().decode(GLib.base64_decode(line)));
+                    }
+                });
+            } catch (error) {
+                logError(error);
+            }
+            this._process?.force_exit();
+            this._process = null;
+            await retryLater();
+        }
+    }
+
+    paste(text) {
+        try {
+            this._process?.get_stdin_pipe().write_all(`${GLib.base64_encode(new TextEncoder().encode(text))}\n`, null);
+        } catch {
+            // The phone just left.
+        }
+    }
+
+    stop() {
+        this._stopped = true;
+        this._process?.force_exit();
+    }
 }
 
 /** Saves the apps' icons as <package>.png in a folder. */
@@ -355,8 +427,6 @@ export async function installApp(serial, path) {
 
 // --- PalmDeck's own app on the phone, see phone/ ---
 
-const PHONE_APP = 'io.github.kushalshah0.palmdeck';
-
 /** Calls back when the phone app has something for this computer. */
 export const followPhoneApp = (serial, onCall) =>
     new PhoneLog(serial, '-b main -s PalmDeck:I', line => line.startsWith('I/PalmDeck'), onCall);
@@ -367,10 +437,11 @@ export async function phoneAppVersion(serial) {
     return Number(output.match(/palmdeck versionCode:(\d+)/)?.[1] ?? 0);
 }
 
-/** Lets the phone app turn wireless debugging on, and answer while the phone sleeps. */
+/** Lets the phone app turn wireless debugging on, answer while the phone sleeps and press notification buttons. */
 export async function setUpPhoneApp(serial) {
     await shell(serial, `pm grant ${PHONE_APP} android.permission.WRITE_SECURE_SETTINGS`);
     await shell(serial, `dumpsys deviceidle whitelist +${PHONE_APP}`);
+    await shell(serial, `cmd notification allow_listener ${PHONE_APP}/${PHONE_APP}.Replies`);
 }
 
 export async function openPhoneApp(serial) {
@@ -383,7 +454,13 @@ export async function greetPhoneApp(serial, computer, isHome) {
         quote(computer)} --extra home:b:${isHome}`);
 }
 
-const OUTBOX = `/sdcard/Android/data/${PHONE_APP}/files/outbox`;
+/** Presses a button of a notification, with an answer if it asks for one. */
+export async function pressButton(serial, {key, number}, answer = '') {
+    const output = await shell(serial, `content call --uri content://${PHONE_APP} --method press --arg ${quote(key)} ` +
+        `--extra number:i:${number} --extra answer:s:${GLib.base64_encode(new TextEncoder().encode(answer))} 2>&1`);
+    if (!output.includes('Result:'))
+        throw new Error('The phone didn’t press it');
+}
 
 /** What the phone app wants to send. */
 export async function listOutbox(serial) {

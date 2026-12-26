@@ -28,8 +28,10 @@ export class PhoneApp {
             const version = await Adb.phoneAppVersion(phone.serial);
             if (!version || phone !== this._phone)
                 return;
-            if (version < Number(read(PHONE_APP.version)))
+            if (version < Number(read(PHONE_APP.version))) {
                 await Adb.installApp(phone.serial, PHONE_APP.file);
+                await Adb.setUpPhoneApp(phone.serial); // It may do more now
+            }
             if (phone === this._phone)
                 this._follow(phone);
         } catch (error) {

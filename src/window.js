@@ -9,6 +9,7 @@ import Pango from 'gi://Pango';
 import * as Adb from './adb.js';
 import {Alerts} from './alerts.js';
 import {AppsTab} from './apps.js';
+import {ClipboardSync} from './clipboard.js';
 import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
@@ -79,6 +80,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._windows = new Windows();
 
         this._alerts = new Alerts(application, {
+            serial: () => this._phone.serial,
             readNotifications: () => this._updateNotifications(),
             readStatus: () => this._updateStatus(),
             isWatched: () => this.visible && this.is_active && !this._narrow, // The list is in sight
@@ -98,6 +100,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             file: Gio.File.new_for_path(path.unpack()),
         }).launch(null, null, null));
         application.add_action(openFile);
+        this._clipboardSync = new ClipboardSync(this.get_clipboard());
         this._addActions();
         this._build();
         this._startTracking();
@@ -129,6 +132,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this._closed = true;
             this._alerts.watch(null);
             this._phoneApp.watch(null);
+            this._clipboardSync.watch(null);
             GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
             if (this._connectTimer)
@@ -155,6 +159,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const options = new Gio.Menu();
         options.append('Turn phone screen off while open', 'win.screen-off');
         options.append('Show phone alerts on the desktop', 'win.alerts');
+        options.append('Share the clipboard', 'win.clipboard');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
         camera.append('Front camera', 'win.camera::front');
@@ -438,7 +443,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this.add_action(choice);
         }
 
-        for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone']]) {
+        for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone'], ['clipboard', 'clipboard']]) {
             const option = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(settings[setting]));
             option.connect('activate', action => {
                 settings[setting] = !settings[setting];
@@ -448,6 +453,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                     this._alerts.watch(this._phone);
                 else
                     this._alerts.stop();
+                this._clipboardSync.watch(settings.clipboard ? this._phone : null);
             });
             this.add_action(option);
         }
@@ -598,6 +604,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._stack.visible_child_name = phone ? 'phone' : 'status';
         this._alerts.watch(settings.alerts ? phone : null);
         this._phoneApp.watch(phone);
+        this._clipboardSync.watch(settings.clipboard ? phone : null);
         if (!phone)
             return;
 
@@ -679,7 +686,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         for (let child; (child = this._notificationList.get_first_child());)
             this._notificationList.remove(child);
         const shown = this._allNotifications ? this._notifications : this._notifications.slice(0, NOTIFICATIONS);
-        for (const {app, title, text} of shown) {
+        for (const {app, title, text, buttons} of shown) {
             const name = this._apps.nameOf(app) ?? app;
             const lines = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
             for (const [label, css] of [[name, ['caption', 'dim-label']], [title, ['heading']], [text, []]]) {
@@ -694,7 +701,21 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 child: lines, css_classes: ['flat', 'notification'], tooltip_text: `Open ${name}`,
             });
             button.connect('clicked', () => this._open({id: app, name}));
-            this._notificationList.append(button);
+            const reply = buttons?.find(({isReply}) => isReply);
+            if (!reply) {
+                this._notificationList.append(button);
+                continue;
+            }
+            const row = new Gtk.Box({spacing: 2});
+            button.hexpand = true;
+            row.append(button);
+            const answer = new Gtk.Button({
+                icon_name: 'mail-reply-sender-symbolic', tooltip_text: 'Reply', css_classes: ['flat', 'circular'],
+                valign: Gtk.Align.CENTER,
+            });
+            answer.connect('clicked', () => this._alerts.press({...reply, title, text, name}).catch(logError));
+            row.append(answer);
+            this._notificationList.append(row);
         }
         this._moreNotifications.visible = this._notifications.length > NOTIFICATIONS;
         this._moreNotifications.label = this._allNotifications

@@ -6,6 +6,8 @@ case "$*" in
     until [ "$(wc -l 2>/dev/null < "$PALMDECK_TEST_LOG.connects")" -ge 2 ] 2>/dev/null; do sleep 0.1; done
     printf '000dFAKE1\tdevice\n'; until [ -e "$PALMDECK_TEST_LOG.asked" ]; do sleep 0.1; done; sleep 2.5
     printf '0031FAKE1\tdevice\n192.168.1.5:4000\tdevice\nOLD\toffline\n'; exec sleep 60;;
+  *"app_process / Clipboard"*) echo ready; echo "$(printf 'from phone' | base64)"; cat >> "$PALMDECK_TEST_LOG.clipboard";;
+  *"--method press"*) echo "$*" >> "$PALMDECK_TEST_LOG.press"; [ -e "$PALMDECK_TEST_LOG.gone" ] && echo 'Error while accessing provider' || echo 'Result: null'; exit 0;;
   *logcat*PalmDeck*) touch "$PALMDECK_TEST_LOG.ready"; exec tail -n +1 -f "$PALMDECK_TEST_LOG.ready";;
   *"pm list packages --show-versioncode"*) [ -e "$PALMDECK_TEST_LOG.phoneapp" ] && echo "package:io.github.kushalshah0.palmdeck versionCode:$(cat "$PALMDECK_TEST_LOG.phoneapp")"; exit 0;;
   *" install "*palmdeck.apk) echo "$*" >> "$PALMDECK_TEST_LOG.sent"; echo 99 > "$PALMDECK_TEST_LOG.phoneapp"; echo Success;;
@@ -57,12 +59,12 @@ case "$*" in
   *"cd '/sdcard/My Music'"*) echo "-rw-rw---- 1 u0_a1 media_rw 2048 2026-01-02 10:00 song's.mp3";;
   *"cd '/sdcard'"*) printf '%s\n' "-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 notes.txt" "drwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/";;
   *"activity recents"*) echo "  * Recent #0: Task{1 #6 type=standard A=10:com.google.maps U=0}";;
-  *app_process*) # One icon, in the format of helper/icons.jar.
+  *app_process*Icons*) # One icon, in the format of helper/icons.jar.
     base64 -d < "$(dirname "$0")/photo.txt" > "$PALMDECK_TEST_LOG.png"
     size=$(wc -c < "$PALMDECK_TEST_LOG.png")
     printf '\000\000\000\011org.notes\000\000'
     printf "\\$(printf %03o $((size / 256)))\\$(printf %03o $((size % 256)))"; cat "$PALMDECK_TEST_LOG.png";;
-  *"dumpsys notification"*) cat "$(dirname "$0")/notifications.txt" "$PALMDECK_TEST_LOG.new" 2>/dev/null; true;;
+  *"dumpsys notification"*) cat "$(dirname "$0")/notifications.txt" "$PALMDECK_TEST_LOG.new" 2>/dev/null; printf '\n--- PalmDeck buttons ---\n'; cat "$PALMDECK_TEST_LOG.buttons" 2>/dev/null; true;;
   *set_dnd*) echo 'Unknown command'; exit 1;;
   *KEYCODE_POWER*) touch "$PALMDECK_TEST_LOG.locked";;
   *TIMER*) echo "$*" >> "$PALMDECK_TEST_LOG.ring";;

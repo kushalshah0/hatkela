@@ -10,6 +10,8 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
 
 /** How PalmDeck on the computer greets this app: with adb's "content" command. */
 public final class Bridge extends ContentProvider {
@@ -25,13 +27,22 @@ public final class Bridge extends ContentProvider {
         return true;
     }
 
-    /** "hello", with the computer's name; "home" says that this Wi-Fi is one to reconnect on. */
+    /**
+     * "hello", with the computer's name; "home" says that this Wi-Fi is one to
+     * reconnect on. "press", with a notification's key, the "number" of its
+     * button and an "answer" in Base64.
+     */
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         if (Binder.getCallingUid() != Process.SHELL_UID) // Only adb gets in
             throw new SecurityException("Only for PalmDeck");
         long identity = Binder.clearCallingIdentity();
         try {
+            if ("press".equals(method)) {
+                Replies.press(arg, extras.getInt("number"), new String(
+                        Base64.decode(extras.getString("answer", ""), Base64.DEFAULT), StandardCharsets.UTF_8));
+                return null;
+            }
             settings(getContext()).edit().putString("computer", arg).apply();
             lastHello = SystemClock.elapsedRealtime();
             if (extras != null && extras.getBoolean("home"))

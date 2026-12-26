@@ -1,5 +1,6 @@
 // Drives the real window against tests/fake. Run with tests/ui.sh.
 import Adw from 'gi://Adw?version=1';
+import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
@@ -59,6 +60,12 @@ async function test() {
     const toasts = [];
     win._toast = text => toasts.push(text);
     win.present();
+    const fromPhone = [];
+    const setClipboard = win._clipboardSync._clipboard.set;
+    win._clipboardSync._clipboard.set = function (value) {
+        fromPhone.push(value);
+        return setClipboard.call(this, value);
+    };
     check('starts with no phone', win._stack.visible_child_name === 'status');
     await wait(200);
     await shoot(win, 'no-phone');
@@ -479,7 +486,11 @@ async function test() {
 
     const alerts = [];
     const withdrawn = [];
-    win._alerts._notify = (id, title, body) => alerts.push(`${title}|${body}`);
+    let offered = [];
+    win._alerts._notify = (id, title, body, {buttons = []} = {}) => {
+        alerts.push(`${title}|${body}`);
+        offered = buttons;
+    };
     app.withdraw_notification = id => withdrawn.push(id);
     win._alerts._page.isWatched = () => false;
     const put = (name, value) => GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.${name}`, value);
@@ -500,10 +511,43 @@ async function test() {
     await win._updateNotifications();
     check('no alerts for what was there before', alerts.length === 0, alerts);
     put('new', record('0|n', 'Bina') + record('0|quiet', 'Weather', 2));
+    put('buttons', '1\treply\t0|n\tReply\n2\tpress\t0|n\tMark as read\n');
     arrives('flags=AUTO_CANCEL category=msg');
     check('alerts for a new notification', await until(() => alerts.length) && alerts.join() === 'Bina|Hello\nNotes', alerts);
     await win._updateNotifications();
     check('alerts once', alerts.length === 1, alerts);
+    check('offers the buttons of the phone', offered.map(([label]) => label).join() === 'Reply,Mark as read', offered);
+    await shoot(win, 'reply-button');
+    const form_ = await win._alerts.press(JSON.parse(offered[0][2]));
+    await wait(400);
+    await shoot(form_.window, 'reply');
+    check('a reply needs some text', !form_.button.sensitive);
+    form_.entry.text = 'See you: at 5 \u{1F44D}';
+    put('gone', '');
+    form_.button.emit('clicked');
+    check('says when a reply fails', await until(() => form_.problem.visible) && form_.entry.sensitive);
+    GLib.unlink(`${GLib.getenv('PALMDECK_TEST_LOG')}.gone`);
+    let sent_ = false;
+    form_.window.connect('close-request', () => {
+        sent_ = true;
+        return false;
+    });
+    form_.button.emit('clicked');
+    check('sends the reply', await until(() => sent_) && text('press').includes("--arg '0|n' --extra number:i:1 --extra answer:s:U2VlIHlvdTog"), text('press'));
+    await win._alerts.press(JSON.parse(offered[1][2]));
+    check('presses other buttons', text('press').includes('number:i:2 --extra answer:s: '), text('press'));
+
+    const board = win.get_clipboard();
+    check('clipboard from the phone', fromPhone[0] === 'from phone', fromPhone);
+    const toPhone = () => text('clipboard').trim().split('\n');
+    const sentCount = toPhone().length;
+    check('text from the phone is not sent back', !toPhone().includes(GLib.base64_encode(new TextEncoder().encode('from phone'))), toPhone());
+    board.set('from here');
+    check('clipboard to the phone', await until(() => toPhone().at(-1) === GLib.base64_encode(new TextEncoder().encode('from here'))), toPhone());
+    board.set_content(Gdk.ContentProvider.new_union([Gdk.ContentProvider.new_for_value('secret'),
+        Gdk.ContentProvider.new_for_bytes('x-kde-passwordManagerHint', new GLib.Bytes(new TextEncoder().encode('secret')))]));
+    await wait(700);
+    check('keeps passwords here', toPhone().length === sentCount + 1, toPhone());
     put('new', '');
     await win._updateNotifications();
     check('goes away with the one on the phone', withdrawn.toSorted().join() === '0|n,0|quiet', withdrawn);
