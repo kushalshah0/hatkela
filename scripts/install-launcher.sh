@@ -18,4 +18,12 @@ for file in "$root"/data/icons/*.png; do
     install -Dm644 "$file" "$icons/${size}x$size/apps/$id.png"
 done
 sed "s|^Exec=.*|Exec=\"$root/palmdeck\"|" "$root/data/$id.desktop" > "$desktop"
+
+# GNOME keeps showing a replaced icon until its icon theme changes.
+key="org.gnome.desktop.interface icon-theme"
+if theme=$(gsettings get $key 2>/dev/null); then
+    gsettings set $key hicolor
+    sleep 1
+    gsettings set $key "$theme"
+fi
 echo "Added PalmDeck to your app list"
