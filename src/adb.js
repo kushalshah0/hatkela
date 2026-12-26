@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {ADB, ICON_HELPER} from './config.js';
 import {
-    namePattern, networkPrefix, parseBattery, parseContacts, parseDevices, parseFiles, parseFound, parseIcons,
+    namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
     parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
     parseVolume, takeMessages,
 } from './parse.js';
@@ -94,6 +94,51 @@ export async function getStatus(serial) {
         silent: parseSilent(output),
     };
 }
+
+/** Calls back when the phone gets a notification or call, or its battery level changes. */
+export class EventLog {
+    constructor(serial, onEvent) {
+        this._process = Gio.Subprocess.new([ADB, '-s', serial, 'shell',
+            'logcat -b events -v brief -T 1 -s notification_enqueue battery_level'],
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        this.ended = this._read(onEvent).catch(logError);
+    }
+
+    async _read(onEvent) {
+        const stream = this._process.get_stdout_pipe();
+        const decoder = new TextDecoder();
+        let rest = '';
+        for (;;) {
+            const bytes = await stream.read_bytes_async(4096, GLib.PRIORITY_DEFAULT, null);
+            if (bytes.get_size() === 0)
+                return;
+            const lines = (rest + decoder.decode(bytes.toArray())).split('\n');
+            rest = lines.pop();
+            for (const event of new Set(lines.map(parseEvent))) {
+                if (event && !this._stopped)
+                    onEvent(event);
+            }
+        }
+    }
+
+    stop() {
+        this._stopped = true;
+        this._process.force_exit();
+    }
+}
+
+const CALLS = 'dumpsys telephony.registry | grep -E "mCallState=|mCallIncomingNumber="';
+
+export async function getCall(serial) {
+    return parseCall(await shell(serial, CALLS));
+}
+
+// The same keys do other things when the phone isn't ringing, so look first.
+const whileRinging = (serial, key) =>
+    shell(serial, `if ${CALLS} | grep -q "mCallState=1"; then input keyevent ${key}; fi`);
+
+export const silenceCall = serial => whileRinging(serial, 'KEYCODE_VOLUME_DOWN');
+export const declineCall = serial => whileRinging(serial, 'KEYCODE_ENDCALL');
 
 export async function setVolume(serial, level) {
     await shell(serial, `cmd media_session volume --stream 3 --set ${level}`);

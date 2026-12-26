@@ -9,5 +9,7 @@ import {MainWindow} from './window.js';
 GLib.set_prgname(APP_ID); // Lets the dock match the window to its icon
 GLib.set_application_name(APP_NAME);
 const app = new Adw.Application({application_id: APP_ID});
-app.connect('activate', () => (app.active_window ?? new MainWindow(app)).present());
+// The window can be hidden, waiting for alerts.
+app.connect('activate', () => (app.get_windows()[0] ?? new MainWindow(app)).present());
+app.set_accels_for_action('win.quit', ['<Control>q']);
 system.exit(await app.runAsync([system.programInvocationName, ...ARGV]));

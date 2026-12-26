@@ -1,5 +1,6 @@
 // Drives the real window against tests/fake. Run with tests/ui.sh.
 import Adw from 'gi://Adw?version=1';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Graphene from 'gi://Graphene';
@@ -119,7 +120,7 @@ async function test() {
     };
     win._webcamAction.activate(null);
     check('webcam', await until(() => text('webcam').includes('--camera-facing=front')) &&
-        text('webcam').includes('--v4l2-sink=/dev/fake') && win._webcamAction.state.unpack(), text('webcam'));
+        text('webcam').includes('--v4l2-sink=/dev/fake') && text('webcam').trim().endsWith('palmdeck_mic_in') && win._webcamAction.state.unpack(), text('webcam'));
     await wait(200);
     win._webcamAction.activate(null);
     check('webcam off', await until(() => !win._webcamAction.state.unpack()) && toasts.at(-1) === 'Webcam off', toasts.at(-1));
@@ -178,7 +179,7 @@ async function test() {
     await until(() => small._apps.model.n_items);
     await wait(1000); // The page fades in
     await shoot(small, 'narrow');
-    small.close();
+    small.lookup_action('quit').activate(null); // Closing alone would keep it for alerts
     win._apps.search.text = 'map';
     check('search filters', await until(() => names(win).join() === 'Maps'));
     win._apps.search.text = '';
@@ -441,3 +442,75 @@ async function test() {
 await app.runAsync([]);
 print(failed ? `${failed} failed` : 'All window tests passed');
 imports.system.exit(failed ? 1 : 0);
+    const alerts = [];
+    const withdrawn = [];
+    win._alerts._notify = (id, title, body) => alerts.push(`${title}|${body}`);
+    app.withdraw_notification = id => withdrawn.push(id);
+    win._alerts._page.isWatched = () => false;
+    const put = (name, value) => GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.${name}`, value);
+    const happens = line => {
+        const stream = Gio.File.new_for_path(`${GLib.getenv('PALMDECK_TEST_LOG')}.events`).append_to(0, null);
+        stream.write_all(`${line}\n`, null);
+        stream.close(null);
+    };
+    const arrives = rest => happens(`I/notification_enqueue( 1): [1,2,a.chat,1,NULL,0,Notification(${rest}),0]`);
+    const record = (key, title, importance = 4) => `    NotificationRecord(0x9: pkg=org.notes user=UserHandle{0} importance=${importance} key=${key}: Notification(channel=x))
+      flags=AUTO_CANCEL
+            when=${key.length}000/1
+            extras={
+                android.title=String (${title})
+                android.text=String (Hello)
+            }
+`;
+    await win._updateNotifications();
+    check('no alerts for what was there before', alerts.length === 0, alerts);
+    put('new', record('0|n', 'Bina') + record('0|quiet', 'Weather', 2));
+    arrives('flags=AUTO_CANCEL category=msg');
+    check('alerts for a new notification', await until(() => alerts.length) && alerts.join() === 'Bina|Hello\nNotes', alerts);
+    await win._updateNotifications();
+    check('alerts once', alerts.length === 1, alerts);
+    put('new', '');
+    await win._updateNotifications();
+    check('goes away with the one on the phone', withdrawn.toSorted().join() === '0|n,0|quiet', withdrawn);
+
+    put('ringing', '');
+    arrives('flags=ONGOING_EVENT category=call');
+    check('shows who is calling', await until(() => alerts.length === 2) &&
+        alerts[1] === 'Asha, Home is calling|9800000001 · Galaxy A17 5G', alerts[1]);
+    win._alerts._answer('decline'); // The small window took over the buttons
+    check('declines a call', await until(() => withdrawn.at(-1) === 'call') && text('answer').includes('KEYCODE_ENDCALL'), text('answer'));
+
+    const battery = async (level, charging) => {
+        put('battery', `  AC powered: ${charging}\n  level: ${level}\n`);
+        await win._updateStatus();
+        return alerts.at(-1);
+    };
+    put('battery', '  AC powered: false\n  level: 20\n');
+    happens('I/battery_level( 1): [20,1,1]');
+    check('low battery', await until(() => alerts.length === 3) && alerts[2].startsWith('Galaxy A17 5G: battery low|20%'), alerts[2]);
+    await battery(19, false);
+    check('only once', alerts.length === 3, alerts);
+    await battery(99, true);
+    check('fully charged', (await battery(100, true)).includes('fully charged') && alerts.length === 4, alerts);
+    await battery(99, true);
+    await battery(100, true);
+    check('also once', alerts.length === 4, alerts);
+
+    win.emit('close-request'); // close() waits for dialogs, which need a viewer to go
+    await wait(300);
+    if (win.visible && !closed) {
+        print('skip closing keeps it running: dialogs are still open');
+        win._stayInBackground();
+    } else {
+        check('closing keeps it running for alerts', !win.visible && !win._closed);
+    }
+    put('new', record('0|later', 'Chandra'));
+    arrives('flags=AUTO_CANCEL');
+    check('alerts while closed', await until(() => alerts.at(-1).startsWith('Chandra')), alerts.at(-1));
+    win.present();
+    const logcat = text('logcat').trim();
+    win.lookup_action('alerts').activate(null);
+    const listening = () => GLib.file_test(`/proc/${logcat}`, GLib.FileTest.EXISTS);
+    check('stops listening when turned off', await until(() => !listening()), listening() &&
+        new TextDecoder().decode(GLib.file_get_contents(`/proc/${logcat}/cmdline`)[1]).replaceAll('\0', ' '));
+

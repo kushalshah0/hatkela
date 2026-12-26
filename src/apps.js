@@ -132,6 +132,12 @@ export class AppsTab {
         return `${this._iconDir}/${id}.png`;
     }
 
+    /** The file with an app's icon, or null. */
+    iconOf(id) {
+        const icon = this._iconDir && this._iconPath(id);
+        return icon && GLib.file_test(icon, GLib.FileTest.EXISTS) ? icon : null;
+    }
+
     nameOf(id) {
         return this.apps.find(app => app.id === id)?.name ?? null;
     }

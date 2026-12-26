@@ -92,7 +92,7 @@ export function parseMessages(text) {
 }
 
 /** The end of a number, as the start can be written with or without the country code. */
-const numberKey = number => number.replace(/\D/g, '').slice(-9);
+export const numberKey = number => number.replace(/\D/g, '').slice(-9);
 
 /** `content query` on the phone's contacts: a map of number to name. */
 export function parseContacts(text) {
@@ -197,9 +197,43 @@ export function parseNotifications(text) {
         if (!app || !key || !(title || body) || /GROUP_SUMMARY|ONGOING_EVENT/.test(flags))
             continue;
         const time = Number(record.match(/^\s+when=(\d+)/m)?.[1] ?? 0);
-        notifications.set(key, {key, app, title, text: body, time});
+        notifications.set(key, {
+            key, app, title, text: body, time,
+            // The phone makes no sound for these, or only for the first of them.
+            quiet: Number(record.match(/ importance=(-?\d+)/)?.[1] ?? 3) < 3,
+            once: flags.includes('ONLY_ALERT_ONCE'),
+        });
     }
     return [...notifications.values()].sort((a, b) => b.time - a.time);
+}
+
+/** A line of the phone's event log: 'battery', 'call', 'notification' or null. */
+export function parseEvent(line) {
+    if (line.includes('battery_level'))
+        return 'battery';
+    if (!line.includes('notification_enqueue'))
+        return null;
+    if (/category=call\b|incallui|\.dialer\b/.test(line))
+        return 'call';
+    // An update (1 after the notification) that makes no sound on the phone either.
+    if (line.includes('ONLY_ALERT_ONCE') && /\),1,\d+,\w+\]\s*$/.test(line))
+        return null;
+    return /ONGOING_EVENT|GROUP_SUMMARY/.test(line) ? null : 'notification';
+}
+
+/** `dumpsys telephony.registry`, which has one state for each SIM. */
+export function parseCall(text) {
+    const sims = [...text.matchAll(/mCallState=(\d)[\s\S]*?mCallIncomingNumber=(.*)$/gm)];
+    const ringing = sims.find(([, state]) => state === '1');
+    if (ringing)
+        return {state: 'ringing', number: ringing[2].trim()};
+    return {state: sims.some(([, state]) => state === '2') ? 'active' : 'idle', number: ''};
+}
+
+/** A name a file can have, or null. */
+export function fileName(text) {
+    const name = text.trim();
+    return name && !name.includes('/') && name !== '.' && name !== '..' ? name : null;
 }
 
 /** Do Not Disturb, from "zen=<mode>": 0 is off, anything else is a kind of on. */

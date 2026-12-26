@@ -64,6 +64,20 @@ check('notifications', P.parseNotifications(`Current state\n  Notification List:
     note('0|a', 'AUTO_CANCEL', 5, 'Old', 'x')}${note('0|b', '0', 9, 'Asha (2)', 'line 1\nline (2)')}${
     note('0|c', 'GROUP_SUMMARY', 7, 'Group', 'x')}${note('0|d', 'ONGOING_EVENT|NO_CLEAR', 8, 'Music', 'x')}`)
     .map(({title, text}) => [title, text]), [['Asha (2)', 'line 1\nline (2)'], ['Old', 'x']]);
+check('quiet notifications', P.parseNotifications(`Notification List:\n${note('0|a', 'ONLY_ALERT_ONCE', 5, 'Old', 'x')}${
+    note('0|b', '0', 4, 'Low', 'x').replace('importance=4', 'importance=2')}`).map(({quiet, once}) => [quiet, once]),
+[[false, true], [true, false]]);
+const event = (app, rest) => P.parseEvent(`I/notification_enqueue( 1233): [1,2,${app},1,NULL,0,Notification(channel=x flags=${rest}),0]`);
+check('events', [event('a.chat', 'AUTO_CANCEL category=msg'), event('a.music', 'ONGOING_EVENT|NO_CLEAR'),
+    event('a.phone', 'ONGOING_EVENT category=call'), event('com.samsung.android.incallui', 'ONGOING_EVENT'),
+    P.parseEvent('I/battery_level( 1233): [81,4392,329]'), P.parseEvent('--------- beginning of events')],
+['notification', null, 'call', 'call', 'battery', null]);
+const sim = (state, number) => `    mCallState=${state}\n    mCallIncomingNumber=${number}\n    mCallStateLists={}\n`;
+check('quiet updates', ['0,1,NULL]', '1,1,NULL]'].map(end =>
+    P.parseEvent(`I/notification_enqueue( 1): [1,Notification(channel=x flags=ONLY_ALERT_ONCE),${end}`)), ['notification', null]);
+check('calls', [sim(0, '1') + sim(1, '+977 98'), sim(0, '1') + sim(2, ''), sim(0, '55') + sim(0, ''), ''].map(P.parseCall),
+    [{state: 'ringing', number: '+977 98'}, {state: 'active', number: ''}, {state: 'idle', number: ''}, {state: 'idle', number: ''}]);
+check('file names', [' a b.txt ', 'a/b', '..', ' ', '.hidden'].map(P.fileName), ['a b.txt', null, null, null, '.hidden']);
 check('silent', ['zen=0', 'zen=2', 'zen=null'].map(P.parseSilent), [false, true, null]);
 check('volume', P.parseVolume('[V] Connecting to AudioService\n[V] volume is 5 in range [0..15]\n'), {level: 5, max: 15});
 check('no volume', P.parseVolume('cmd: not found'), null);

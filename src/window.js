@@ -7,6 +7,7 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
+import {Alerts} from './alerts.js';
 import {AppsTab} from './apps.js';
 import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
@@ -23,6 +24,7 @@ Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish'
 
 const STATUS_SECONDS = 60;
 const RECONNECT_SECONDS = 2;
+const HIDDEN_RECONNECT = 15; // Times slower while the window is closed
 const NOTIFICATION_SECONDS = 10;
 const NOTIFICATIONS = 3;
 const RECORDING_START_SECONDS = 15; // Then it can be stopped in any case
@@ -75,32 +77,51 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._notifications = [];
         this._windows = new Windows();
 
+        this._alerts = new Alerts(application, {
+            readNotifications: () => this._updateNotifications(),
+            readStatus: () => this._updateStatus(),
+            isWatched: () => this.visible && this.is_active && !this._narrow, // The list is in sight
+            app: id => ({name: this._apps.nameOf(id) ?? id, icon: this._apps.iconOf(id)}),
+            openApp: id => {
+                this.present();
+                this._open({id, name: this._apps.nameOf(id) ?? id});
+            },
+        });
         this._addActions();
         this._build();
         this._startTracking();
 
         this._statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, STATUS_SECONDS, () => {
-            if (this.is_active)
+            if (this.visible && this.is_active)
                 this._updateStatus();
             return GLib.SOURCE_CONTINUE;
         });
         this._notificationTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, NOTIFICATION_SECONDS, () => {
-            if (this.is_active) {
+            if (this.visible && this.is_active) {
                 this._updateNotifications();
                 if (this._tabs.visible_child_name === 'messages')
                     this._loadTab();
             }
             return GLib.SOURCE_CONTINUE;
         });
+        this.connect('map', () => {
+            this._updateStatus();
+            this._updateNotifications();
+        });
         this.connect('close-request', () => {
+            this._recording?.stop();
+            this._webcam?.stop();
+            if (settings.alerts && !this._quitting) {
+                this._stayInBackground();
+                return true;
+            }
             this._closed = true;
+            this._alerts.watch(null);
             GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
             if (this._connectTimer)
                 GLib.source_remove(this._connectTimer);
             this._tracker?.stop();
-            this._recording?.stop();
-            this._webcam?.stop();
             return false;
         });
     }
@@ -121,6 +142,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         menu.append_section('Picture quality', quality);
         const options = new Gio.Menu();
         options.append('Turn phone screen off while open', 'win.screen-off');
+        options.append('Show phone alerts on the desktop', 'win.alerts');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
         camera.append('Front camera', 'win.camera::front');
@@ -132,6 +154,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         tools.append('Pair over Wi-Fi…', 'win.pair');
         tools.append('Refresh app list', 'win.refresh');
         tools.append(`About ${APP_NAME}`, 'win.about');
+        tools.append('Quit', 'win.quit');
         menu.append_section(null, tools);
 
         const header = new Adw.HeaderBar();
@@ -366,6 +389,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         ];
         add('pair', () => this._pairDialog());
         add('about', () => this._about());
+        add('quit', () => {
+            this._quitting = true;
+            this.close();
+        });
 
         const addSwitch = (name, apply) => {
             const action = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(false));
@@ -397,14 +424,31 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this.add_action(choice);
         }
 
-        const screenOff = Gio.SimpleAction.new_stateful('screen-off', null,
-            GLib.Variant.new_boolean(settings.screenOff));
-        screenOff.connect('activate', action => {
-            settings.screenOff = !settings.screenOff;
-            action.state = GLib.Variant.new_boolean(settings.screenOff);
-            save();
-        });
-        this.add_action(screenOff);
+        for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone']]) {
+            const option = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(settings[setting]));
+            option.connect('activate', action => {
+                settings[setting] = !settings[setting];
+                action.state = GLib.Variant.new_boolean(settings[setting]);
+                save();
+                if (settings.alerts)
+                    this._alerts.watch(this._phone);
+                else
+                    this._alerts.stop();
+            });
+            this.add_action(option);
+        }
+    }
+
+    /** Closing only hides the window, so that alerts still arrive. */
+    _stayInBackground() {
+        this.visible = false;
+        if (settings.toldBackground)
+            return;
+        settings.toldBackground = true;
+        save();
+        const told = Gio.Notification.new(`${APP_NAME} is still running`);
+        told.set_body('It shows your phone’s notifications and calls here. To stop it, choose Quit in its menu.');
+        this.application.send_notification('background', told);
     }
 
     /** With a path, the message gets a button that opens that file. */
@@ -435,7 +479,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             // Not right away: adb is making its own first attempt, and the phone
             // refuses one of two connections made at the same time.
             this._connectTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RECONNECT_SECONDS, () => {
-                this._connect();
+                this._reconnects = (this._reconnects ?? 0) + 1;
+                if (this.visible || this._reconnects % HIDDEN_RECONNECT === 0)
+                    this._connect();
                 return GLib.SOURCE_CONTINUE;
             });
         } catch (error) {
@@ -536,6 +582,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         for (const action of this._phoneActions)
             action.enabled = Boolean(phone);
         this._stack.visible_child_name = phone ? 'phone' : 'status';
+        this._alerts.watch(settings.alerts ? phone : null);
         if (!phone)
             return;
 
@@ -567,6 +614,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 return;
             this._status = status;
             this._showStatus();
+            this._alerts.battery(status.battery);
         } catch {
             // The phone just left; the tracker updates the page.
         }
@@ -595,12 +643,13 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
     async _updateNotifications() {
         const phone = this._phone;
-        if (!phone || this._narrow)
+        if (!phone || (this._narrow && !settings.alerts))
             return;
         try {
             const notifications = await Adb.getNotifications(phone.serial);
             if (phone !== this._phone)
                 return;
+            this._alerts.notifications(notifications);
             // Rebuilding the same list would drop the keyboard focus.
             if (JSON.stringify(notifications) !== JSON.stringify(this._notifications)) {
                 this._notifications = notifications;
