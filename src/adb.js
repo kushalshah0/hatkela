@@ -2,7 +2,9 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {ADB} from './config.js';
-import {networkPrefix, parseBattery, parseDevices, parseServices, takeMessages} from './parse.js';
+import {
+    networkPrefix, parseBattery, parseDevices, parseServices, parseStorage, parseVolume, takeMessages,
+} from './parse.js';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 Gio._promisify(Gio.Subprocess.prototype, 'wait_check_async');
@@ -78,8 +80,19 @@ export async function getInfo(serial) {
     };
 }
 
-export async function getBattery(serial) {
-    return parseBattery(await shell(serial, 'dumpsys battery'));
+/** Battery, storage and media volume. Each is null if the phone can't say. */
+export async function getStatus(serial) {
+    const output = await shell(serial,
+        'dumpsys battery; df -k /sdcard; cmd media_session volume --stream 3 --get; true');
+    return {
+        battery: parseBattery(output),
+        storage: parseStorage(output),
+        volume: parseVolume(output),
+    };
+}
+
+export async function setVolume(serial, level) {
+    await shell(serial, `cmd media_session volume --stream 3 --set ${level}`);
 }
 
 export async function sendFile(serial, path) {

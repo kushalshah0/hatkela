@@ -68,11 +68,32 @@ async function test() {
     await wait(300);
     check('battery', win._details.label === 'USB · Battery 81%, charging', win._details.label);
 
+    check('storage', win._storageText.label === '154 GB free of 205 GB', win._storageText.label);
+    check('volume shown', win._volume.get_value() === 5 && win._volume.adjustment.upper === 15);
+    for (const level of [7, 8, 9])
+        win._volume.emit('change-value', Gtk.ScrollType.JUMP, level);
+    await wait(1000);
+    const sent = new TextDecoder().decode(GLib.file_get_contents(
+        `${GLib.getenv('HATKELA_TEST_LOG')}.volume`)[1]).match(/\d+$/gm).join();
+    check('dragging the volume sends the first and last', sent === '7,9', sent);
+
     const app_ = name => win._apps.find(({name: n}) => n === name);
     win._toggleFavourite(app_('WhatsApp'));
     check('favourite moves to top', names(win)[0] === 'WhatsApp');
     await wait(300);
     await shoot(win, 'phone');
+    const side = win._panes.get_first_child();
+    check('two panes when wide', side.get_width() < 320 && win._frame.visible, side.get_width());
+    const small = new MainWindow(app);
+    small.set_default_size(400, 640);
+    small.present();
+    check('one column when narrow', await until(() => small._phone && small._narrow) &&
+        small._panes.orientation === Gtk.Orientation.VERTICAL && !small._volumeRow.visible &&
+        !small._frame.visible);
+    await until(() => small._appModel.n_items);
+    await wait(300);
+    await shoot(small, 'narrow');
+    small.close();
     win._search.text = 'map';
     check('search filters', await until(() => names(win).join() === 'Maps'));
     win._search.text = '';

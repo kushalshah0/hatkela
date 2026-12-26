@@ -69,6 +69,18 @@ export function parseBattery(text) {
     };
 }
 
+/** `df -k /sdcard`, in bytes. */
+export function parseStorage(text) {
+    const line = text.match(/^\S+\s+(\d+)\s+\d+\s+(\d+)\s+\d+%\s+\/storage/m);
+    return line && {total: Number(line[1]) * 1024, free: Number(line[2]) * 1024};
+}
+
+/** `cmd media_session volume --get` */
+export function parseVolume(text) {
+    const volume = text.match(/volume is (\d+) in range \[\d+\.\.(\d+)\]/);
+    return volume && {level: Number(volume[1]), max: Number(volume[2])};
+}
+
 /** Apps to show: those matching the search, with favourites first. */
 export function visibleApps(apps, search, favourites) {
     const query = search.trim().toLowerCase();

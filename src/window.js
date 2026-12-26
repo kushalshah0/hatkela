@@ -1,6 +1,7 @@
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Gdk from 'gi://Gdk?version=4.0';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
@@ -13,8 +14,24 @@ import {save, settings} from './settings.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
 
-const BATTERY_SECONDS = 60;
+const STATUS_SECONDS = 60;
 const RECONNECT_SECONDS = 2;
+
+// Below this width the two panes become one column. In px, because sp widths
+// never match on displays that don't report a text size.
+const NARROW = 'max-width: 620px';
+
+const CSS = `
+.phone-frame {
+    border: 5px solid @window_fg_color;
+    background-clip: padding-box;
+    border-radius: 20px;
+    background: linear-gradient(160deg, #1f6f6b, #f2a541);
+    color: white;
+    padding: 0;
+}
+.phone-frame:hover { filter: brightness(1.12); }
+`;
 
 const AppItem = GObject.registerClass(class AppItem extends GObject.Object {
     constructor(app) {
@@ -25,7 +42,8 @@ const AppItem = GObject.registerClass(class AppItem extends GObject.Object {
 
 export const MainWindow = GObject.registerClass(class MainWindow extends Adw.ApplicationWindow {
     constructor(application) {
-        super({application, title: APP_NAME, default_width: 400, default_height: 640});
+        super({application, title: APP_NAME, default_width: 860, default_height: 620});
+        this.set_size_request(360, 420);
         this._phones = [];
         this._phone = null;
         this._apps = [];
@@ -35,14 +53,14 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._build();
         this._startTracking();
 
-        this._batteryTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, BATTERY_SECONDS, () => {
+        this._statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, STATUS_SECONDS, () => {
             if (this.is_active)
-                this._updateBattery();
+                this._updateStatus();
             return GLib.SOURCE_CONTINUE;
         });
         this.connect('close-request', () => {
             this._closed = true;
-            GLib.source_remove(this._batteryTimer);
+            GLib.source_remove(this._statusTimer);
             if (this._connectTimer)
                 GLib.source_remove(this._connectTimer);
             this._tracker?.stop();
@@ -53,6 +71,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     // --- Layout ---
 
     _build() {
+        const css = new Gtk.CssProvider();
+        css.load_from_string(CSS);
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+
         const menu = new Gio.Menu();
         const quality = new Gio.Menu();
         quality.append('Smooth', 'win.quality::smooth');
@@ -98,11 +121,32 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     }
 
     _buildPhonePage() {
-        this._name = new Gtk.Label({
-            css_classes: ['title-2'], ellipsize: Pango.EllipsizeMode.END,
-        });
-        this._details = new Gtk.Label({css_classes: ['dim-label']});
+        const line = new Gtk.Separator({orientation: Gtk.Orientation.VERTICAL});
+        const panel = this._buildPhonePanel();
+        this._panes = new Gtk.Box();
+        for (const child of [panel, line, this._buildAppsPane()])
+            this._panes.append(child);
 
+        // In a narrow window, stack the panes and keep only the essentials.
+        const narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(NARROW));
+        const setNarrow = isNarrow => {
+            this._panes.orientation = isNarrow
+                ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL;
+            for (const widget of [line, this._frame, this._volumeRow, this._storageRow])
+                widget.visible = !isNarrow;
+            panel.vscrollbar_policy = isNarrow ? Gtk.PolicyType.NEVER : Gtk.PolicyType.AUTOMATIC;
+            panel.width_request = isNarrow ? -1 : 280;
+            if (!isNarrow && this._phone)
+                this._showStatus();
+        };
+        narrow.connect('apply', () => setNarrow(this._narrow = true));
+        narrow.connect('unapply', () => setNarrow(this._narrow = false));
+        this.add_breakpoint(narrow);
+        return this._panes;
+    }
+
+    /** Left: the phone itself. */
+    _buildPhonePanel() {
         this._picker = new Gtk.DropDown({
             model: new Gtk.StringList(), halign: Gtk.Align.CENTER, visible: false,
         });
@@ -112,10 +156,21 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 this._selectPhone(phone);
         });
 
+        this._frame = new Gtk.Button({
+            child: new Gtk.Image({icon_name: 'media-playback-start-symbolic', pixel_size: 32}),
+            action_name: 'win.open-phone', tooltip_text: 'Open phone',
+            halign: Gtk.Align.CENTER, width_request: 96, height_request: 184,
+            css_classes: ['phone-frame'],
+        });
+        this._name = new Gtk.Label({
+            css_classes: ['title-2'], ellipsize: Pango.EllipsizeMode.END,
+        });
+        this._details = new Gtk.Label({css_classes: ['dim-label']});
         const openButton = new Gtk.Button({
             label: 'Open phone', action_name: 'win.open-phone', halign: Gtk.Align.CENTER,
             css_classes: ['pill', 'suggested-action'],
         });
+
         const tools = new Gtk.Box({spacing: 6, halign: Gtk.Align.CENTER});
         for (const [label, icon, action] of [
             ['Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
@@ -128,20 +183,51 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             }));
         }
 
-        this._search = new Gtk.SearchEntry({placeholder_text: 'Search phone apps'});
+        this._volume = new Gtk.Scale({
+            adjustment: new Gtk.Adjustment({step_increment: 1, page_increment: 1}),
+            round_digits: 0, hexpand: true, tooltip_text: 'Phone media volume',
+        });
+        // Only sent when the user moves it, unlike value-changed.
+        this._volume.connect('change-value', (_scale, _type, value) => {
+            this._changeVolume(Math.round(value));
+            return false;
+        });
+        this._volumeRow = new Gtk.Box({spacing: 6});
+        this._volumeRow.append(new Gtk.Image({icon_name: 'audio-volume-high-symbolic'}));
+        this._volumeRow.append(this._volume);
+
+        this._storageBar = new Gtk.ProgressBar();
+        this._storageText = new Gtk.Label({css_classes: ['caption', 'dim-label']});
+        this._storageRow = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+        this._storageRow.append(this._storageBar);
+        this._storageRow.append(this._storageText);
+
+        const box = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 12,
+            margin_start: 18, margin_end: 18, margin_top: 6, margin_bottom: 12,
+        });
+        for (const child of [this._picker, this._frame, this._name, this._details,
+            openButton, tools, this._volumeRow, this._storageRow])
+            box.append(child);
+        return new Gtk.ScrolledWindow({
+            child: box, hscrollbar_policy: Gtk.PolicyType.NEVER, width_request: 280,
+            hexpand: false, // Or the volume slider makes this pane grow
+            propagate_natural_height: true,
+        });
+    }
+
+    /** Right: what you are browsing. */
+    _buildAppsPane() {
+        this._search = new Gtk.SearchEntry({
+            placeholder_text: 'Search phone apps',
+            margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
+        });
         this._search.connect('search-changed', () => this._showApps());
         this._search.connect('activate', () => {
             const first = this._appModel.get_item(0);
             if (first)
                 this._open(first.app);
         });
-
-        const top = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL, spacing: 12,
-            margin_start: 18, margin_end: 18, margin_top: 6, margin_bottom: 12,
-        });
-        for (const child of [this._picker, this._name, this._details, openButton, tools, this._search])
-            top.append(child);
 
         this._appsMessage = new Gtk.Label({
             css_classes: ['dim-label'], wrap: true, justify: Gtk.Justification.CENTER,
@@ -153,10 +239,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             child: this._buildAppList(), hscrollbar_policy: Gtk.PolicyType.NEVER,
         }), 'list');
 
-        const page = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
-        page.append(top);
-        page.append(this._appStack);
-        return page;
+        const pane = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, hexpand: true});
+        pane.append(this._search);
+        pane.append(this._appStack);
+        return pane;
     }
 
     _buildAppList() {
@@ -352,8 +438,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
         this._name.label = phone.name;
         this._connection = phone.serial === phone.id ? 'USB' : 'Wi-Fi';
-        this._details.label = this._connection;
-        this._updateBattery();
+        if (changed)
+            this._status = null;
+        this._showStatus();
+        this._updateStatus();
         if (this._connection === 'Wi-Fi')
             this._rememberAddress(phone).catch(logError);
         if (changed) {
@@ -365,18 +453,58 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         }
     }
 
-    async _updateBattery() {
+    async _updateStatus() {
         const phone = this._phone;
         if (!phone)
             return;
         try {
-            const battery = await Adb.getBattery(phone.serial);
-            if (battery && phone === this._phone) {
-                this._details.label = `${this._connection} · Battery ${battery.level}%` +
-                    (battery.charging ? ', charging' : '');
-            }
+            const status = await Adb.getStatus(phone.serial);
+            if (phone !== this._phone)
+                return;
+            this._status = status;
+            this._showStatus();
         } catch {
             // The phone just left; the tracker updates the page.
+        }
+    }
+
+    _showStatus() {
+        const {battery, storage, volume} = this._status ?? {};
+        this._details.label = this._connection + (battery
+            ? ` · Battery ${battery.level}%${battery.charging ? ', charging' : ''}` : '');
+
+        this._volumeRow.visible = Boolean(volume) && !this._narrow;
+        if (volume && this._newVolume === undefined) {
+            this._volume.adjustment.upper = volume.max;
+            this._volume.set_value(volume.level);
+        }
+
+        this._storageRow.visible = Boolean(storage) && !this._narrow;
+        if (storage) {
+            const gb = bytes => Math.round(bytes / 1e9);
+            this._storageBar.fraction = 1 - storage.free / storage.total;
+            this._storageText.label = `${gb(storage.free)} GB free of ${gb(storage.total)} GB`;
+        }
+    }
+
+    /** Sends one change at a time, so dragging doesn't queue up dozens. */
+    async _changeVolume(level) {
+        const sending = this._newVolume !== undefined;
+        this._newVolume = Math.min(level, this._volume.adjustment.upper);
+        if (sending)
+            return;
+        const {serial} = this._phone;
+        try {
+            let sent;
+            while (sent !== this._newVolume) {
+                sent = this._newVolume;
+                await Adb.setVolume(serial, sent);
+            }
+        } catch (error) {
+            logError(error);
+            this._toast('Couldn’t change the volume');
+        } finally {
+            this._newVolume = undefined;
         }
     }
 

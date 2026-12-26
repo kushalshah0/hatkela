@@ -24,6 +24,10 @@ check('services', P.parseServices('List of discovered mdns services\nadb-R5-x (2
 check('battery', P.parseBattery('  AC powered: false\n  USB powered: true\n  level: 81\n'),
     {level: 81, charging: true});
 check('no battery', P.parseBattery('error'), null);
+check('storage', P.parseStorage('Filesystem     1K-blocks     Used Available Use% Mounted on\n/dev/fuse      1000 400 600  40% /storage/emulated\n'),
+    {total: 1024000, free: 614400});
+check('volume', P.parseVolume('[V] Connecting to AudioService\n[V] volume is 5 in range [0..15]\n'), {level: 5, max: 15});
+check('no volume', P.parseVolume('cmd: not found'), null);
 check('network prefix', P.networkPrefix('192.168.1.23'), '192.168.1.');
 check('pairing address', [
     P.pairingAddress('192.168.1.', '5', '41001'), P.pairingAddress('192.168.1.', '10.0.0.7', '41001'),
