@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # Starts apt.yml
 
 jobs:
   deb:
@@ -48,4 +49,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.deb --generate-notes
+          gh workflow run apt.yml --ref main

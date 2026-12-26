@@ -8,9 +8,17 @@ Open the phone's screen, or run single phone apps in their own windows, over USB
 
 ## Install
 
-On Ubuntu 24.04 or newer (64-bit Intel or AMD), download the `.deb` from [Releases](https://github.com/kushalshah0/palmdeck/releases) and run:
+On Ubuntu 24.04 or newer (64-bit Intel or AMD), add the PalmDeck repository once:
 
-    sudo apt install ./palmdeck_*_amd64.deb
+```sh
+curl -fsSL https://kushalshah0.github.io/palmdeck/palmdeck.gpg | sudo tee /etc/apt/keyrings/palmdeck.gpg > /dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/palmdeck.gpg] https://kushalshah0.github.io/palmdeck stable main" | sudo tee /etc/apt/sources.list.d/palmdeck.list
+sudo apt update && sudo apt install palmdeck
+```
+
+New versions then come with your normal system updates.
+
+Or download the `.deb` from [Releases](https://github.com/kushalshah0/palmdeck/releases) and run `sudo apt install ./palmdeck_*_amd64.deb`. This way does not update by itself.
 
 ## Run from source
 

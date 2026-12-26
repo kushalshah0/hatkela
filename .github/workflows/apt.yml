@@ -1,0 +1,56 @@
+name: apt repository
+
+# Puts the newest releases in the apt repository on GitHub Pages. The build
+# starts this after each release; it can also be started by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: apt
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the newest three packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in $(gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq '.[].tagName'); do
+            gh release download "$tag" --pattern 'palmdeck_*_amd64.deb' --dir debs
+          done
+
+      - name: Build and sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get install -y apt-utils
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          scripts/build-apt-repo.sh debs site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+      - name: Check the install commands from the README
+        run: |
+          sed -n '/^```sh/,/^```/p' README.md | sed '1d;$d; s/apt install/apt install -y/' > install.sh
+          for try in 1 2 3 4 5 6; do # The site can take a moment to appear
+            sh -e install.sh && break || sleep 15
+          done
+          newest=$(gh release view --json tagName --jq .tagName)
+          test "$(dpkg-query -W -f '${Version}' palmdeck)" = "${newest#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
