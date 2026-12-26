@@ -85,6 +85,21 @@ async function test() {
     const rings = new TextDecoder().decode(GLib.file_get_contents(
         `${GLib.getenv('PALMDECK_TEST_LOG')}.ring`)[1]).match(/SET_TIMER|DISMISS_TIMER/g).join();
     check('stops ringing', !win._ring.state.unpack() && rings === 'SET_TIMER,DISMISS_TIMER', rings);
+    win._record.activate(null);
+    check('records', await until(() => GLib.file_test(`${GLib.getenv('PALMDECK_TEST_LOG')}.record`, GLib.FileTest.EXISTS)) &&
+        win._recordLabel.label === 'Stop');
+    const {path: video, done} = win._recording;
+    await wait(300);
+    await shoot(win, 'recording');
+    win._record.activate(null);
+    await done;
+    check('stops recording and keeps the video', await until(() => !win._record.state.unpack()) &&
+        GLib.file_test(video, GLib.FileTest.EXISTS) && toasts.at(-1).startsWith('Saved Phone '), toasts.at(-1));
+    GLib.unlink(video);
+    GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.norecord`, '');
+    win._record.activate(null);
+    check('says why it can’t record', await until(() => toasts.at(-1) === 'Couldn’t record: Could not record') &&
+        !win._record.state.unpack(), toasts.at(-1));
     win._silent.activate(null);
     await wait(300);
     check('undoes a refused switch', !win._silent.state.unpack() &&

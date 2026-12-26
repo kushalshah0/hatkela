@@ -4,7 +4,7 @@
 
 See and control your Android phone from Linux. The phone in your palm, on a deck at your desk.
 
-Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
+Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
 ## Install
 

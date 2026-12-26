@@ -224,3 +224,22 @@ export function scrcpyArgs({serial, title, quality, screenOff, app, audio}) {
         args.push('--no-audio');
     return args;
 }
+
+export function recordArgs({serial, sdk, quality, path}) {
+    const {size, fps, bitRate} = QUALITY[quality] ?? QUALITY.balanced;
+    const args = [
+        `--serial=${serial}`,
+        '--no-window',
+        '--no-playback',
+        '--video-codec=h264',
+        '--audio-codec=aac',
+        `--video-bit-rate=${bitRate}`,
+        `--max-fps=${fps}`,
+        `--max-size=${size}`,
+        `--record=${path}`,
+    ];
+    // Before Android 13, recording the sound mutes it on the phone.
+    if (sdk >= 33)
+        args.push('--audio-dup');
+    return args;
+}

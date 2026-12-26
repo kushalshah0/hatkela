@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {run} from './adb.js';
 import {ADB, CACHE_DIR, SCRCPY} from './config.js';
-import {parseApps, scrcpyArgs} from './parse.js';
+import {parseApps, recordArgs, scrcpyArgs} from './parse.js';
 
 const MAX_APP_WINDOWS = 2;
 
@@ -27,6 +27,43 @@ export async function loadApps(phone) {
     return apps;
 }
 
+/** Starts scrcpy. `done` settles when it ends, with its own error message. */
+function start(args) {
+    GLib.mkdir_with_parents(CACHE_DIR, 0o700);
+    const log = `${CACHE_DIR}/scrcpy-${GLib.uuid_string_random()}.log`;
+    // Logging to a file, not a pipe, lets windows outlive this app.
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
+    launcher.set_stdout_file_path(log);
+    launcher.setenv('ADB', ADB, true);
+    const process = launcher.spawnv([SCRCPY, ...args]);
+    const done = process.wait_check_async(null)
+        .catch(error => {
+            throw new Error(lastError(log) ?? error.message);
+        })
+        .finally(() => GLib.unlink(log));
+    return {process, done};
+}
+
+/** Records the phone's screen and sound into a video in the Videos folder. */
+export class Recording {
+    constructor(phone, quality) {
+        const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) ??
+            GLib.get_home_dir();
+        const time = GLib.DateTime.new_now_local().format('%Y-%m-%d %H-%M-%S');
+        this.path = `${dir}/Phone ${time}.mp4`;
+        const {process, done} = start(recordArgs({
+            serial: phone.serial, sdk: phone.sdk, quality, path: this.path,
+        }));
+        this._process = process;
+        this.done = done;
+    }
+
+    /** Lets scrcpy finish the file; `done` settles once it is complete. */
+    stop() {
+        this._process.send_signal(2); // SIGINT
+    }
+}
+
 /** Keeps track of the open phone windows. */
 export class Windows {
     constructor() {
@@ -42,31 +79,21 @@ export class Windows {
         if (app && mine.filter(window => window.app).length >= MAX_APP_WINDOWS)
             throw new Error(`Close an app first: only ${MAX_APP_WINDOWS} can be open at once`);
 
-        GLib.mkdir_with_parents(CACHE_DIR, 0o700);
-        const log = `${CACHE_DIR}/scrcpy-${GLib.uuid_string_random()}.log`;
-        // Logging to a file, not a pipe, lets windows outlive this app.
-        const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
-        launcher.set_stdout_file_path(log);
-        launcher.setenv('ADB', ADB, true);
-
         // Every window would play the same phone sound, so only one gets it.
         const audio = !mine.some(window => window.audio);
         try {
-            const process = launcher.spawnv([SCRCPY, ...scrcpyArgs({
+            const {done} = start(scrcpyArgs({
                 serial: phone.serial,
                 title: app?.name ?? phone.name,
                 app: app?.id,
                 quality,
                 screenOff,
                 audio,
-            })]);
+            }));
             this._open.set(key, {phone: phone.id, app: Boolean(app), audio});
-            await process.wait_check_async(null);
-        } catch (error) {
-            throw new Error(lastError(log) ?? error.message);
+            await done;
         } finally {
             this._open.delete(key);
-            GLib.unlink(log);
         }
     }
 }

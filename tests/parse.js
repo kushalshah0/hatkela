@@ -74,6 +74,8 @@ const phone = P.scrcpyArgs({serial: 'S', title: 'P', quality: 'smooth', screenOf
 check('phone window', [phone.includes('--max-size=800'), phone.includes('--turn-screen-off'), phone.includes('--no-audio')], [true, true, false]);
 const app = P.scrcpyArgs({serial: 'S', title: 'P', quality: 'x', screenOff: true, app: 'a.b', audio: false});
 check('app window', [app.includes('--start-app=a.b'), app.includes('--turn-screen-off'), app.includes('--no-audio')], [true, false, true]);
+const record = sdk => P.recordArgs({serial: 'S', sdk, quality: 'sharp', path: '/v/a b.mp4'});
+check('recording', [record(33).includes('--record=/v/a b.mp4'), record(33).includes('--max-size=1600'), record(33).includes('--audio-dup'), record(32).includes('--audio-dup')], [true, true, true, false]);
 
 print(failed ? `${failed} failed` : 'All parse tests passed');
 imports.system.exit(failed ? 1 : 0);

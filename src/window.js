@@ -13,7 +13,7 @@ import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
 import {pairingAddress} from './parse.js';
 import {PhotosTab} from './photos.js';
-import {Windows} from './scrcpy.js';
+import {Recording, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
@@ -88,6 +88,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             if (this._connectTimer)
                 GLib.source_remove(this._connectTimer);
             this._tracker?.stop();
+            this._recording?.stop();
             return false;
         });
     }
@@ -188,7 +189,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
         this._frame = new Gtk.Button({
             child: new Gtk.Image({icon_name: 'media-playback-start-symbolic', pixel_size: 32}),
-            action_name: 'win.open-phone', tooltip_text: 'Open phone',
+            action_name: 'win.open-phone', tooltip_text: 'Share screen live',
             halign: Gtk.Align.CENTER, width_request: 96, height_request: 184,
             css_classes: ['phone-frame'],
         });
@@ -197,7 +198,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         });
         this._details = new Gtk.Label({css_classes: ['dim-label']});
         const openButton = new Gtk.Button({
-            label: 'Open phone', action_name: 'win.open-phone', halign: Gtk.Align.CENTER,
+            label: 'Share screen live', action_name: 'win.open-phone', halign: Gtk.Align.CENTER,
             css_classes: ['pill', 'suggested-action'],
         });
 
@@ -206,14 +207,20 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         });
         [
             [Gtk.Button, 'Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
+            [Gtk.ToggleButton, 'Record', 'media-record-symbolic', 'win.record'],
             [Gtk.Button, 'Send files', 'document-send-symbolic', 'win.send'],
             [Gtk.ToggleButton, 'Ring', 'alarm-symbolic', 'win.ring'],
             [Gtk.ToggleButton, 'Silent', 'notifications-disabled-symbolic', 'win.silent'],
-        ].forEach(([Button, label, icon, action], i) => tools.attach(new Button({
-            child: new Adw.ButtonContent({label, icon_name: icon}),
-            action_name: action,
-            css_classes: ['flat'],
-        }), i % 2, Math.floor(i / 2), 1, 1));
+        ].forEach(([Button, label, icon, action], i) => {
+            const child = new Adw.ButtonContent({label, icon_name: icon});
+            if (action === 'win.record')
+                this._recordLabel = child;
+            // The fifth one is alone on its row, so it goes in the middle.
+            tools.attach(new Button({
+                child, action_name: action, css_classes: ['flat'],
+                halign: i === 4 ? Gtk.Align.CENTER : Gtk.Align.FILL,
+            }), i % 2, Math.floor(i / 2), i === 4 ? 2 : 1, 1);
+        });
 
         this._volume = new Gtk.Scale({
             adjustment: new Gtk.Adjustment({step_increment: 1, page_increment: 1}),
@@ -315,6 +322,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         };
         this._ring = addSwitch('ring', Adb.setRinging);
         this._silent = addSwitch('silent', Adb.setSilent);
+
+        // Not one of the phone actions: it must still stop if the phone leaves.
+        this._record = Gio.SimpleAction.new_stateful('record', null, GLib.Variant.new_boolean(false));
+        this._record.connect('activate', () => this._toggleRecording());
+        this.add_action(this._record);
 
         const quality = Gio.SimpleAction.new_stateful('quality',
             new GLib.VariantType('s'), GLib.Variant.new_string(settings.quality));
@@ -631,6 +643,43 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         } catch (error) {
             this._toast(error.message);
         }
+    }
+
+    async _toggleRecording() {
+        if (this._recording) {
+            this._recording.stop();
+            return;
+        }
+        const phone = this._phone;
+        if (!phone || this._record.state.unpack())
+            return;
+        this._showRecording(true);
+        let path = null;
+        try {
+            await Adb.wake(phone.serial); // A dark screen records nothing
+            if (this._closed)
+                return;
+            this._recording = new Recording(phone, settings.quality);
+            ({path} = this._recording);
+            await this._recording.done;
+            this._toast(`Saved ${GLib.path_get_basename(path)} in Videos`, path);
+        } catch (error) {
+            logError(error);
+            // What was recorded before the phone left is still worth keeping.
+            if (path && GLib.file_test(path, GLib.FileTest.EXISTS))
+                this._toast('Recording stopped early', path);
+            else
+                this._toast(`Couldn’t record: ${error.message}`);
+        } finally {
+            this._recording = null;
+            this._showRecording(false);
+        }
+    }
+
+    _showRecording(on) {
+        this._record.state = GLib.Variant.new_boolean(on);
+        this._recordLabel.label = on ? 'Stop' : 'Record';
+        this._recordLabel.icon_name = on ? 'media-playback-stop-symbolic' : 'media-record-symbolic';
     }
 
     async _sendFiles() {

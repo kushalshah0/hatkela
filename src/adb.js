@@ -235,6 +235,10 @@ async function saveOutput(serial, command, path) {
     }
 }
 
+export async function wake(serial) {
+    await shell(serial, 'input keyevent KEYCODE_WAKEUP');
+}
+
 export async function takeScreenshot(serial) {
     const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ??
         GLib.get_home_dir();
