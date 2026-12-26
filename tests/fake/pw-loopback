@@ -1,0 +1,4 @@
+#!/bin/sh
+# Pretends to be a virtual microphone.
+echo $$ > "$PALMDECK_TEST_LOG.microphone"
+exec sleep 100

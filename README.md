@@ -40,6 +40,8 @@ On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on
 
 The phone draws its own app icons for PalmDeck through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.
 
+The phone's microphone comes along as *PalmDeck microphone* (turn it off in the menu). It needs PipeWire, which Ubuntu uses by default. Use headphones if others hear an echo.
+
 ## Test
 
     gjs -m tests/parse.js     # reading adb and scrcpy output

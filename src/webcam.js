@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {run} from './adb.js';
-import {APP_NAME, WEBCAM} from './config.js';
+import {APP_NAME, LOOPBACK, WEBCAM} from './config.js';
 
 const VIRTUAL = '/sys/devices/virtual/video4linux';
 
@@ -48,4 +48,22 @@ export async function webcamDevice() {
         }));
     }
     throw new Error('the virtual camera did not start');
+}
+
+/** The virtual microphone next to it. What is played into `input` comes out as its sound. */
+export class Microphone {
+    constructor() {
+        this.input = 'palmdeck_mic_in';
+        // Priority 0: the computer's own speakers and microphone stay the default.
+        const node = (type, name, label) =>
+            `media.class=${type} node.name=${name} node.description="${label}" priority.session=0`;
+        this._process = Gio.Subprocess.new([LOOPBACK, '-c', '1', '-m', '[ MONO ]',
+            `--capture-props=${node('Audio/Sink', this.input, `${APP_NAME} (internal)`)}`,
+            `--playback-props=${node('Audio/Source', 'palmdeck_mic', `${APP_NAME} microphone`)}`,
+        ], Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
+    }
+
+    stop() {
+        this._process.force_exit();
+    }
 }

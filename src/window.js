@@ -16,7 +16,7 @@ import {pairingAddress, webLink} from './parse.js';
 import {PhotosTab} from './photos.js';
 import {Recording, Webcam, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
-import {webcamDevice} from './webcam.js';
+import {Microphone, webcamDevice} from './webcam.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open', 'open_finish');
 Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
@@ -123,9 +123,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         options.append('Turn phone screen off while open', 'win.screen-off');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
-        camera.append('Front', 'win.camera::front');
-        camera.append('Back', 'win.camera::back');
-        menu.append_section('Webcam uses the camera on the', camera);
+        camera.append('Front camera', 'win.camera::front');
+        camera.append('Back camera', 'win.camera::back');
+        camera.append('Use the phone’s microphone too', 'win.microphone');
+        menu.append_section('Webcam', camera);
         const tools = new Gio.Menu();
         tools.append('Install app file…', 'win.install');
         tools.append('Pair over Wi-Fi…', 'win.pair');
@@ -796,8 +797,17 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             const device = await webcamDevice();
             if (this._closed)
                 return;
-            this._webcam = new Webcam(phone, device, settings.camera);
-            this._toast(`Webcam on. Choose “${APP_NAME}” as the camera in your call.`);
+            if (settings.microphone) {
+                try {
+                    microphone = new Microphone();
+                } catch (error) {
+                    logError(error); // The camera still works
+                }
+            }
+            this._webcam = new Webcam(phone, device, settings.camera, microphone);
+            this._toast(microphone
+                ? `Webcam on. In your call, choose “${APP_NAME}” as the camera and “${APP_NAME} microphone” as the microphone.`
+                : `Webcam on. Choose “${APP_NAME}” as the camera in your call.`);
             await this._webcam.done;
             this._toast('Webcam off');
         } catch (error) {
@@ -841,6 +851,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 if (link && !entry.text)
                     entry.text = link;
             } catch {
+        let microphone = null;
                 // Nothing copied, or not text.
             }
         });
@@ -853,6 +864,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         return {dialog, entry};
     }
 
+            microphone?.stop();
     async _openLink(link) {
         try {
             await Adb.wake(this._phone.serial);

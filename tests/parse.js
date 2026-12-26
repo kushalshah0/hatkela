@@ -94,3 +94,5 @@ check('login codes', ['Your OTP is 482913.', '1234 is your verification code', '
 
 print(failed ? `${failed} failed` : 'All parse tests passed');
 imports.system.exit(failed ? 1 : 0);
+check('webcam with microphone', P.webcamArgs({serial: 'S', device: '/dev/video9', camera: 'back', microphone: true}).slice(2, 4),
+    ['--no-video-playback', '--audio-source=mic']);

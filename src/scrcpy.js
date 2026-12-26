@@ -32,7 +32,7 @@ export async function loadApps(phone) {
  * Two that start at the same moment can get in each other's way on the phone,
  * so one that never got through is started once more.
  */
-function start(args) {
+function start(args, env = {}) {
     const job = {};
     const attempt = async retry => {
         GLib.mkdir_with_parents(CACHE_DIR, 0o700);
@@ -40,7 +40,8 @@ function start(args) {
         // Logging to a file, not a pipe, lets windows outlive this app.
         const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
         launcher.set_stdout_file_path(log);
-        launcher.setenv('ADB', ADB, true);
+        for (const [name, value] of Object.entries({ADB, ...env}))
+            launcher.setenv(name, value, true);
         job.process = launcher.spawnv([SCRCPY, ...args]);
         try {
             await job.process.wait_check_async(null);
@@ -59,8 +60,8 @@ function start(args) {
 
 /** A scrcpy without a window that runs until it is stopped. */
 class Background {
-    constructor(args) {
-        this._job = start(args);
+    constructor(args, env) {
+        this._job = start(args, env);
         this.done = this._job.done;
     }
 
@@ -72,8 +73,10 @@ class Background {
 }
 
 export class Webcam extends Background {
-    constructor(phone, device, camera) {
-        super(webcamArgs({serial: phone.serial, device, camera}));
+    /** `microphone` is where the phone's microphone is played into, or null. */
+    constructor(phone, device, camera, microphone) {
+        super(webcamArgs({serial: phone.serial, device, camera, microphone: Boolean(microphone)}),
+            microphone ? {SDL_AUDIO_DRIVER: 'pipewire', PIPEWIRE_NODE: microphone.input} : {});
     }
 }
 

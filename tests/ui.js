@@ -124,6 +124,7 @@ async function test() {
     win._webcamAction.activate(null);
     check('webcam off', await until(() => !win._webcamAction.state.unpack()) && toasts.at(-1) === 'Webcam off', toasts.at(-1));
     win._mediaRow.get_last_child().emit('clicked');
+    check('microphone off', await until(() => !GLib.file_test(`/proc/${text('microphone').trim()}`, GLib.FileTest.EXISTS)));
     check('next song', await until(() => text('sent').includes('media_session dispatch next')), text('sent'));
     win.lookup_action('lock').activate(null);
     check('locks', await until(() => toasts.at(-1) === 'Phone locked') &&

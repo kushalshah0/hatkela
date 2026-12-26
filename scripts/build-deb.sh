@@ -34,7 +34,7 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: gjs (>= 1.80), gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
 Conflicts: hatkela
 Replaces: hatkela
-Recommends: android-sdk-platform-tools-common, pkexec, libgtk-4-media-gstreamer, gir1.2-gnomedesktop-4.0
+Recommends: android-sdk-platform-tools-common, pkexec, libgtk-4-media-gstreamer, gir1.2-gnomedesktop-4.0, pipewire-bin
 Section: utils
 Priority: optional
 Homepage: https://github.com/kushalshah0/palmdeck

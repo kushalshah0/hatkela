@@ -14,6 +14,7 @@ export const ADB = `${scrcpyDir}/adb`;
 export const SCRCPY = `${scrcpyDir}/scrcpy`;
 
 export const WEBCAM = GLib.getenv('PALMDECK_WEBCAM'); // Only set by the tests
+export const LOOPBACK = GLib.getenv('PALMDECK_LOOPBACK') ?? 'pw-loopback';
 
 export const ICON_HELPER = `${root}/helper/icons.jar`;
 

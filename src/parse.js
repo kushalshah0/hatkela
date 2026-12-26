@@ -273,13 +273,12 @@ export function recordArgs({serial, sdk, quality, path}) {
     return args;
 }
 
-/** The phone's camera, sent to a virtual camera on this computer. */
-export function webcamArgs({serial, device, camera}) {
+/** The phone's camera, sent to a virtual camera on this computer, with or without its microphone. */
+export function webcamArgs({serial, device, camera, microphone}) {
     return [
         `--serial=${serial}`,
         '--no-window',
-        '--no-playback',
-        '--no-audio',
+        ...microphone ? ['--no-video-playback', '--audio-source=mic'] : ['--no-playback', '--no-audio'],
         '--video-source=camera',
         `--camera-facing=${camera}`,
         '--camera-ar=16:9',
