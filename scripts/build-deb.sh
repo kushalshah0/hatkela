@@ -10,8 +10,9 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 app=$root/usr/lib/hatkela
-mkdir -p "$app/vendor" "$root/usr/bin" "$root/DEBIAN" dist
+mkdir -p "$app/vendor" "$app/helper" "$root/usr/bin" "$root/DEBIAN" dist
 cp -r src hatkela "$app/"
+cp helper/icons.jar "$app/helper/"
 cp -r vendor/scrcpy "$app/vendor/"
 ln -s ../lib/hatkela/hatkela "$root/usr/bin/hatkela"
 install -Dm644 "data/$id.desktop" "$root/usr/share/applications/$id.desktop"

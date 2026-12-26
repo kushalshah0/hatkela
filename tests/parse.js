@@ -31,6 +31,26 @@ check('photos', P.parsePhotos('Row: 0 _id=12, _data=/storage/emulated/0/DCIM/a, 
 check('files', P.parseFiles("total 8\n-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 it's 10.txt\n-rw-rw---- 1 u0_a1 media_rw 5 2026-01-02 10:00 it's 9.txt\ndrwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/\n"),
     [{name: 'My Music', folder: true, size: 3452}, {name: "it's 9.txt", folder: false, size: 5},
         {name: "it's 10.txt", folder: false, size: 12}]);
+const icon = (id, png) => [0, 0, 0, id.length, ...new TextEncoder().encode(id), 0, 0, 0, png.length, ...png];
+check('icons', P.parseIcons(new Uint8Array([...icon('a.b', [1, 2]), ...icon('c.d', [])]))
+    .map(({id, png}) => [id, [...png]]), [['a.b', [1, 2]], ['c.d', []]]);
+check('recent apps', P.parseRecentApps(`  * Recent #0: Task{1 #5 type=home A=1:com.launcher}
+  * Recent #1: Task{2 #6 type=standard A=10:a.maps U=0}
+  * Recent #2: Task{3 #7 type=standard I=com.x/.Main}
+  * Recent #3: Task{4 #8 type=standard A=10:a.maps U=0}`), ['a.maps']);
+const note = (key, flags, when, title, text) => `    NotificationRecord(0x1: pkg=a.chat user=UserHandle{0} id=1 tag=null importance=4 key=${key}: Notification(channel=x))
+      flags=${flags}
+            when=${when}/9
+            extras={
+                android.title=String (${title})
+                android.reduced.images=Boolean (true)
+                android.text=SpannableString (${text})
+            }
+`;
+check('notifications', P.parseNotifications(`Current state\n  Notification List:\n${
+    note('0|a', 'AUTO_CANCEL', 5, 'Old', 'x')}${note('0|b', '0', 9, 'Asha (2)', 'line 1\nline (2)')}${
+    note('0|c', 'GROUP_SUMMARY', 7, 'Group', 'x')}${note('0|d', 'ONGOING_EVENT|NO_CLEAR', 8, 'Music', 'x')}`)
+    .map(({title, text}) => [title, text]), [['Asha (2)', 'line 1\nline (2)'], ['Old', 'x']]);
 check('silent', ['zen=0', 'zen=2', 'zen=null'].map(P.parseSilent), [false, true, null]);
 check('volume', P.parseVolume('[V] Connecting to AudioService\n[V] volume is 5 in range [0..15]\n'), {level: 5, max: 15});
 check('no volume', P.parseVolume('cmd: not found'), null);

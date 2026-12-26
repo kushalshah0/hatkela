@@ -1,13 +1,15 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {ADB} from './config.js';
+import {ADB, ICON_HELPER} from './config.js';
 import {
-    networkPrefix, parseBattery, parseDevices, parseFiles, parsePhotos, parseServices,
-    parseSilent, parseStorage, parseVolume, takeMessages,
+    networkPrefix, parseBattery, parseDevices, parseFiles, parseIcons, parseNotifications,
+    parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseVolume,
+    takeMessages,
 } from './parse.js';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
+Gio._promisify(Gio.Subprocess.prototype, 'communicate_async');
 Gio._promisify(Gio.Subprocess.prototype, 'wait_check_async');
 Gio._promisify(Gio.InputStream.prototype, 'read_bytes_async');
 
@@ -112,6 +114,35 @@ export async function setRinging(serial, ringing) {
         : 'am start -a android.intent.action.DISMISS_TIMER');
     if (output.includes('Error'))
         throw new Error('The phone’s clock app did not answer');
+}
+
+export async function getRecentApps(serial) {
+    return parseRecentApps(await shell(serial, 'dumpsys activity recents'));
+}
+
+export async function getNotifications(serial) {
+    return parseNotifications(await shell(serial, 'dumpsys notification --noredact'));
+}
+
+/** Saves the apps' icons as <package>.png in a folder. */
+export async function getIcons(serial, ids, dir) {
+    const helper = '/data/local/tmp/hatkela-icons.jar';
+    await adb('-s', serial, 'push', ICON_HELPER, helper);
+    GLib.mkdir_with_parents(dir, 0o700);
+
+    // A broken icon can crash the helper: skip that one and ask for the rest.
+    let left = ids;
+    for (let tries = 0; left.length && tries < 10; tries++) {
+        const process = Gio.Subprocess.new([ADB, '-s', serial, 'exec-out',
+            `CLASSPATH=${helper} app_process / Icons 96 ${left.map(quote).join(' ')} 2>/dev/null`],
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        const [output] = await process.communicate_async(null, null);
+        const icons = parseIcons(output.toArray());
+        for (const {id, png} of icons)
+            GLib.file_set_contents(`${dir}/${id}.png`, png);
+        const last = left.indexOf(icons.at(-1)?.id);
+        left = left.slice(last + 2);
+    }
 }
 
 /** Quotes a name for the phone's shell. */

@@ -89,6 +89,54 @@ export function parseFiles(text) {
             a.name.localeCompare(b.name, undefined, {numeric: true}));
 }
 
+/** What helper/icons.jar prints: package name and PNG, each after its length. */
+export function parseIcons(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const icons = [];
+    let at = 0;
+    const next = () => {
+        const length = view.getUint32(at);
+        const part = bytes.subarray(at + 4, at + 4 + length);
+        at += 4 + length;
+        return part;
+    };
+    while (at < bytes.length)
+        icons.push({id: new TextDecoder().decode(next()), png: next()});
+    return icons;
+}
+
+/** `dumpsys activity recents`: packages of recent apps, newest first. */
+export function parseRecentApps(text) {
+    const ids = text.split('\n')
+        .filter(line => line.includes('* Recent #') && !/type=(home|recents)/.test(line))
+        .map(line => line.match(/ A=\d+:([\w.]+)/)?.[1])
+        .filter(Boolean);
+    return [...new Set(ids)];
+}
+
+/**
+ * `dumpsys notification --noredact`, newest first. Leaves out group headers
+ * and ongoing ones such as music players.
+ */
+export function parseNotifications(text) {
+    const list = text.split(/^\s*Notification List:\s*$/m)[1] ?? '';
+    const notifications = new Map();
+    for (const record of list.split(/^\s+NotificationRecord\(/m).slice(1)) {
+        const app = record.match(/pkg=([\w.]+)/)?.[1];
+        const key = record.match(/ key=(.+?): Notification\(/)?.[1];
+        const flags = record.match(/^\s+flags=(\S*)/m)?.[1] ?? '';
+        const extra = name => record.match(new RegExp(
+            `^\\s+android\\.${name}=\\w+ \\(([\\s\\S]*?)\\)\\n\\s+(?:[\\w.]+=|\\})`, 'm'))?.[1] ?? '';
+        const title = extra('title');
+        const body = extra('text');
+        if (!app || !key || !(title || body) || /GROUP_SUMMARY|ONGOING_EVENT/.test(flags))
+            continue;
+        const time = Number(record.match(/^\s+when=(\d+)/m)?.[1] ?? 0);
+        notifications.set(key, {key, app, title, text: body, time});
+    }
+    return [...notifications.values()].sort((a, b) => b.time - a.time);
+}
+
 /** Do Not Disturb, from "zen=<mode>": 0 is off, anything else is a kind of on. */
 export function parseSilent(text) {
     const mode = text.match(/^zen=(\d)/m);

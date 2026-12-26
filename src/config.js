@@ -10,5 +10,7 @@ const scrcpyDir = GLib.getenv('HATKELA_SCRCPY_DIR') ?? `${root}/vendor/scrcpy`;
 export const ADB = `${scrcpyDir}/adb`;
 export const SCRCPY = `${scrcpyDir}/scrcpy`;
 
+export const ICON_HELPER = `${root}/helper/icons.jar`;
+
 export const CONFIG_DIR = `${GLib.get_user_config_dir()}/hatkela`;
 export const CACHE_DIR = `${GLib.get_user_cache_dir()}/hatkela`;

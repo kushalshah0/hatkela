@@ -7,17 +7,19 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
+import {AppsTab} from './apps.js';
 import {APP_NAME} from './config.js';
 import {FilesTab} from './files.js';
-import {pairingAddress, visibleApps} from './parse.js';
+import {pairingAddress} from './parse.js';
 import {PhotosTab} from './photos.js';
-import {cachedApps, loadApps, Windows} from './scrcpy.js';
+import {Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
 
 const STATUS_SECONDS = 60;
 const RECONNECT_SECONDS = 2;
+const NOTIFICATION_SECONDS = 10;
 
 // Below this width the two panes become one column. In px, because sp widths
 // never match on displays that don't report a text size.
@@ -33,22 +35,30 @@ const CSS = `
     padding: 0;
 }
 .phone-frame:hover { filter: brightness(1.12); }
-`;
 
-const AppItem = GObject.registerClass(class AppItem extends GObject.Object {
-    constructor(app) {
-        super();
-        this.app = app;
-    }
-});
+/* One rounded bar, with only the open tab filled in. */
+.tabs { background: alpha(@window_fg_color, 0.07); border-radius: 99px; padding: 4px; }
+.tabs button {
+    background: none; box-shadow: none; border-radius: 99px;
+    min-height: 32px; margin: 0; color: alpha(@window_fg_color, 0.7);
+}
+.tabs button:hover { color: @window_fg_color; }
+.tabs button:checked { background: @accent_bg_color; color: @accent_fg_color; }
+
+.app-grid { background: none; padding: 0 6px; }
+.app-grid > child { border-radius: 12px; padding: 0; }
+.app-star { min-width: 24px; min-height: 24px; padding: 0; margin: 2px; opacity: 0; }
+.app-tile:hover .app-star, .app-star:focus-visible, .favourite .app-star { opacity: 1; }
+.notification { padding: 6px 8px; }
+`;
 
 export const MainWindow = GObject.registerClass(class MainWindow extends Adw.ApplicationWindow {
     constructor(application) {
-        super({application, title: APP_NAME, default_width: 860, default_height: 620});
+        super({application, title: APP_NAME, default_width: 860, default_height: 680});
         this.set_size_request(360, 420);
         this._phones = [];
         this._phone = null;
-        this._apps = [];
+        this._notifications = [];
         this._windows = new Windows();
 
         this._addActions();
@@ -60,8 +70,14 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 this._updateStatus();
             return GLib.SOURCE_CONTINUE;
         });
+        this._notificationTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, NOTIFICATION_SECONDS, () => {
+            if (this.is_active)
+                this._updateNotifications();
+            return GLib.SOURCE_CONTINUE;
+        });
         this.connect('close-request', () => {
             this._closed = true;
+            GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
             if (this._connectTimer)
                 GLib.source_remove(this._connectTimer);
@@ -138,8 +154,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 widget.visible = !isNarrow;
             panel.vscrollbar_policy = isNarrow ? Gtk.PolicyType.NEVER : Gtk.PolicyType.AUTOMATIC;
             panel.width_request = isNarrow ? -1 : 280;
-            if (!isNarrow && this._phone)
+            this._apps.setNarrow(isNarrow);
+            if (this._phone) {
                 this._showStatus();
+                this._showNotifications();
+            }
         };
         narrow.connect('apply', () => setNarrow(this._narrow = true));
         narrow.connect('unapply', () => setNarrow(this._narrow = false));
@@ -206,12 +225,21 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._storageRow.append(this._storageBar);
         this._storageRow.append(this._storageText);
 
+        this._notificationList = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+        this._notificationRow = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 6, visible: false,
+        });
+        this._notificationRow.append(new Gtk.Label({
+            label: 'Notifications', xalign: 0, css_classes: ['heading'],
+        }));
+        this._notificationRow.append(this._notificationList);
+
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL, spacing: 12,
             margin_start: 18, margin_end: 18, margin_top: 6, margin_bottom: 12,
         });
         for (const child of [this._picker, this._frame, this._name, this._details,
-            openButton, tools, this._volumeRow, this._storageRow])
+            openButton, tools, this._volumeRow, this._storageRow, this._notificationRow])
             box.append(child);
         return new Gtk.ScrolledWindow({
             child: box, hscrollbar_policy: Gtk.PolicyType.NEVER, width_request: 280,
@@ -223,10 +251,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     /** Right: what you are browsing. */
     _buildTabs() {
         const toast = (title, path) => this._toast(title, path);
+        this._apps = new AppsTab(app => this._open(app), toast);
         this._photos = new PhotosTab(toast);
         this._files = new FilesTab(toast);
         this._tabs = new Adw.ViewStack({vexpand: true});
-        this._tabs.add_titled_with_icon(this._buildAppsPane(), 'apps', 'Apps', 'view-app-grid-symbolic');
+        this._tabs.add_titled_with_icon(this._apps.widget, 'apps', 'Apps', 'view-app-grid-symbolic');
         this._tabs.add_titled_with_icon(this._photos.widget, 'photos', 'Photos', 'image-x-generic-symbolic');
         this._tabs.add_titled_with_icon(this._files.widget, 'files', 'Files', 'folder-symbolic');
         this._tabs.connect('notify::visible-child', () => this._loadTab());
@@ -234,80 +263,17 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const pane = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, hexpand: true});
         pane.append(new Adw.ViewSwitcher({
             stack: this._tabs, policy: Adw.ViewSwitcherPolicy.WIDE,
-            halign: Gtk.Align.CENTER, margin_top: 6,
+            halign: Gtk.Align.CENTER, margin_top: 8, margin_bottom: 6, css_classes: ['tabs'],
         }));
         pane.append(this._tabs);
         return pane;
     }
 
-    /** Photos and files are only read when their tab is open. */
+    /** Each tab only reads the phone while it is open. */
     _loadTab() {
-        const tab = {photos: this._photos, files: this._files}[this._tabs.visible_child_name];
+        const tab = {apps: this._apps, photos: this._photos, files: this._files}[this._tabs.visible_child_name];
         if (tab && this._phone)
-            tab.load(this._phone);
-    }
-
-    _buildAppsPane() {
-        this._search = new Gtk.SearchEntry({
-            placeholder_text: 'Search phone apps',
-            margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
-        });
-        this._search.connect('search-changed', () => this._showApps());
-        this._search.connect('activate', () => {
-            const first = this._appModel.get_item(0);
-            if (first)
-                this._open(first.app);
-        });
-
-        this._appsMessage = new Gtk.Label({
-            css_classes: ['dim-label'], wrap: true, justify: Gtk.Justification.CENTER,
-            margin_start: 18, margin_end: 18,
-        });
-        this._appStack = new Gtk.Stack({vexpand: true});
-        this._appStack.add_named(this._appsMessage, 'message');
-        this._appStack.add_named(new Gtk.ScrolledWindow({
-            child: this._buildAppList(), hscrollbar_policy: Gtk.PolicyType.NEVER,
-        }), 'list');
-
-        const pane = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, hexpand: true});
-        pane.append(this._search);
-        pane.append(this._appStack);
-        return pane;
-    }
-
-    _buildAppList() {
-        this._appModel = new Gio.ListStore({item_type: AppItem.$gtype});
-        const factory = new Gtk.SignalListItemFactory();
-        factory.connect('setup', (_factory, item) => {
-            const row = new Gtk.Box({
-                spacing: 12, margin_start: 12, margin_end: 6, margin_top: 4, margin_bottom: 4,
-            });
-            row.append(new Gtk.Label({
-                xalign: 0, hexpand: true, ellipsize: Pango.EllipsizeMode.END,
-            }));
-            const star = new Gtk.Button({css_classes: ['flat', 'circular']});
-            star.connect('clicked', () => this._toggleFavourite(item.item.app));
-            row.append(star);
-            item.child = row;
-        });
-        factory.connect('bind', (_factory, {child, item}) => {
-            const favourite = settings.favourites.includes(item.app.id);
-            child.get_first_child().label = item.app.name;
-            child.tooltip_text = item.app.id;
-            const star = child.get_last_child();
-            star.icon_name = favourite ? 'starred-symbolic' : 'non-starred-symbolic';
-            star.tooltip_text = favourite ? 'Remove from favourites' : 'Add to favourites';
-        });
-
-        const list = new Gtk.ListView({
-            model: new Gtk.NoSelection({model: this._appModel}),
-            factory,
-            single_click_activate: true,
-            css_classes: ['navigation-sidebar'],
-        });
-        list.connect('activate', (_list, position) =>
-            this._open(this._appModel.get_item(position).app));
-        return list;
+            tab.load(this._phone).then(() => this._showNotifications()).catch(logError); // Now with app names
     }
 
     _addActions() {
@@ -321,7 +287,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('open-phone', () => this._open()),
             add('screenshot', () => this._screenshot()),
             add('send', () => this._sendFiles()),
-            add('refresh', () => this._refreshApps()),
+            add('refresh', () => this._apps.refresh()),
         ];
         add('pair', () => this._pairDialog());
 
@@ -490,21 +456,17 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._connection = phone.serial === phone.id ? 'USB' : 'Wi-Fi';
         if (changed) {
             this._status = null;
+            this._notifications = [];
+            this._showNotifications();
             this._ring.state = GLib.Variant.new_boolean(false);
         }
         this._showStatus();
         this._updateStatus();
+        this._updateNotifications();
         if (this._connection === 'Wi-Fi')
             this._rememberAddress(phone).catch(logError);
         if (changed || serialChanged)
             this._loadTab();
-        if (changed) {
-            this._apps = cachedApps(phone.id) ?? [];
-            if (this._apps.length)
-                this._showApps();
-            else
-                this._refreshApps();
-        }
     }
 
     async _updateStatus() {
@@ -543,6 +505,47 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         }
     }
 
+    async _updateNotifications() {
+        const phone = this._phone;
+        if (!phone || this._narrow)
+            return;
+        try {
+            const notifications = await Adb.getNotifications(phone.serial);
+            if (phone !== this._phone)
+                return;
+            // Rebuilding the same list would drop the keyboard focus.
+            if (JSON.stringify(notifications) !== JSON.stringify(this._notifications)) {
+                this._notifications = notifications;
+                this._showNotifications();
+            }
+        } catch {
+            // The phone just left; the tracker updates the page.
+        }
+    }
+
+    _showNotifications() {
+        for (let child; (child = this._notificationList.get_first_child());)
+            this._notificationList.remove(child);
+        for (const {app, title, text} of this._notifications) {
+            const name = this._apps.nameOf(app) ?? app;
+            const lines = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
+            for (const [label, css] of [[name, ['caption', 'dim-label']], [title, ['heading']], [text, []]]) {
+                if (label) {
+                    lines.append(new Gtk.Label({
+                        label: label.replaceAll('\n', ' '), css_classes: css, xalign: 0,
+                        ellipsize: Pango.EllipsizeMode.END,
+                    }));
+                }
+            }
+            const button = new Gtk.Button({
+                child: lines, css_classes: ['flat', 'notification'], tooltip_text: `Open ${name}`,
+            });
+            button.connect('clicked', () => this._open({id: app, name}));
+            this._notificationList.append(button);
+        }
+        this._notificationRow.visible = this._notifications.length > 0 && !this._narrow;
+    }
+
     /** Sends one change at a time, so dragging doesn't queue up dozens. */
     async _changeVolume(level) {
         const sending = this._newVolume !== undefined;
@@ -562,48 +565,6 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         } finally {
             this._newVolume = undefined;
         }
-    }
-
-    // --- Apps ---
-
-    async _refreshApps() {
-        const phone = this._phone;
-        this._appsMessage.label = 'Reading the app list from your phone…';
-        this._appStack.visible_child_name = 'message';
-        try {
-            const apps = await loadApps(phone);
-            if (phone.id !== this._phone?.id)
-                return;
-            this._apps = apps;
-            this._showApps();
-        } catch (error) {
-            if (phone.id !== this._phone?.id)
-                return;
-            logError(error);
-            if (this._apps.length) {
-                this._showApps();
-                this._toast('Couldn’t refresh the app list');
-            } else {
-                this._appsMessage.label = 'Couldn’t read the app list. Unlock the phone, then choose Refresh app list in the menu.';
-            }
-        }
-    }
-
-    _showApps() {
-        if (!this._apps.length)
-            return;
-        const apps = visibleApps(this._apps, this._search.text, settings.favourites);
-        this._appModel.splice(0, this._appModel.n_items, apps.map(app => new AppItem(app)));
-        this._appsMessage.label = 'No apps match your search';
-        this._appStack.visible_child_name = apps.length ? 'list' : 'message';
-    }
-
-    _toggleFavourite({id}) {
-        settings.favourites = settings.favourites.includes(id)
-            ? settings.favourites.filter(favourite => favourite !== id)
-            : [...settings.favourites, id];
-        save();
-        this._showApps();
     }
 
     // --- Actions ---

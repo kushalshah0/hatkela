@@ -37,7 +37,7 @@ async function shoot(win, name) {
     win.get_renderer().render_texture(node, new Graphene.Rect().init(0, 0, w, h))
         .save_to_png(`${shots}/${name}.png`);
 }
-const names = win => Array.from({length: win._appModel.n_items}, (_, i) => win._appModel.get_item(i).app.name);
+const names = win => Array.from({length: win._apps.model.n_items}, (_, i) => win._apps.model.get_item(i).app.name);
 const log = () => {
     try {
         return new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('HATKELA_TEST_LOG'))[1]).trim().split('\n');
@@ -60,7 +60,7 @@ async function test() {
     check('starts with no phone', win._stack.visible_child_name === 'status');
     await wait(200);
     await shoot(win, 'no-phone');
-    check('retries a refused connection and loads apps', await until(() => win._appModel.n_items === 5), names(win));
+    check('retries a refused connection and loads apps', await until(() => win._apps.model.n_items === 5), names(win));
     check('replaces an old adb server', GLib.file_test(`${GLib.getenv('HATKELA_TEST_LOG')}.server`, GLib.FileTest.EXISTS));
     check('asks again when the phone does not answer', win._phone.serial === 'FAKE1');
     await wait(3000);
@@ -90,8 +90,16 @@ async function test() {
     check('undoes a refused switch', !win._silent.state.unpack() &&
         toasts.at(-1) === 'The phone didn’t accept that', toasts.at(-1));
 
-    const app_ = name => win._apps.find(({name: n}) => n === name);
-    win._toggleFavourite(app_('WhatsApp'));
+    check('notifications, without ongoing ones', win._notifications.length === 1 &&
+        win._notificationRow.visible && win._notifications[0].title === 'Asha (2)', JSON.stringify(win._notifications));
+    const appName = () => win._notificationList.get_first_child()?.child.get_first_child().label;
+    check('notifications use the app name', await until(() => appName() === 'WhatsApp'), appName());
+    const icons = await until(() => GLib.file_test(win._apps._iconPath('org.notes'), GLib.FileTest.EXISTS));
+    check('app icons', icons);
+    check('recent apps', await until(() => win._apps.recent.get_first_child()?.child.get_last_child().label === 'Maps'));
+
+    const app_ = name => win._apps.apps.find(({name: n}) => n === name);
+    win._apps.toggleFavourite(app_('WhatsApp'));
     check('favourite moves to top', names(win)[0] === 'WhatsApp');
     await wait(300);
     await shoot(win, 'phone');
@@ -103,13 +111,13 @@ async function test() {
     check('one column when narrow', await until(() => small._phone && small._narrow) &&
         small._panes.orientation === Gtk.Orientation.VERTICAL && !small._volumeRow.visible &&
         !small._frame.visible);
-    await until(() => small._appModel.n_items);
+    await until(() => small._apps.model.n_items);
     await wait(300);
     await shoot(small, 'narrow');
     small.close();
-    win._search.text = 'map';
+    win._apps.search.text = 'map';
     check('search filters', await until(() => names(win).join() === 'Maps'));
-    win._search.text = '';
+    win._apps.search.text = '';
 
     const {_photos: photos, _files: files} = win;
     check('photos wait for their tab', photos._model.n_items === 0);
