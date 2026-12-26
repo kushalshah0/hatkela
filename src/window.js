@@ -25,6 +25,7 @@ const STATUS_SECONDS = 60;
 const RECONNECT_SECONDS = 2;
 const NOTIFICATION_SECONDS = 10;
 const NOTIFICATIONS = 3;
+const RECORDING_START_SECONDS = 15; // Then it can be stopped in any case
 
 // Below this width the two panes become one column. In px, because sp widths
 // never match on displays that don't report a text size.
@@ -713,7 +714,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const phone = this._phone;
         if (!phone || this._record.state.unpack())
             return;
-        this._showRecording(true);
+        this._showRecording('Starting…');
+        const {application} = this; // Gone from the window once it is closed
+        application.hold(); // Closing the window must not cut off the file
         let path = null;
         try {
             await Adb.wake(phone.serial); // A dark screen records nothing
@@ -721,25 +724,56 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 return;
             this._recording = new Recording(phone, settings.quality);
             ({path} = this._recording);
-            await this._recording.done;
-            this._toast(`Saved ${GLib.path_get_basename(path)} in Videos`, path);
+            const recording = this._recording;
+            this._timeRecording(recording);
+            await recording.done;
+            if (recording.started)
+                this._toast(`Saved ${GLib.path_get_basename(path)} in Videos`, path);
+            else
+                this._toast('Nothing was recorded. Please try again.');
         } catch (error) {
             logError(error);
             // What was recorded before the phone left is still worth keeping.
-            if (path && GLib.file_test(path, GLib.FileTest.EXISTS))
+            if (this._recording?.started)
                 this._toast('Recording stopped early', path);
             else
                 this._toast(`Couldn’t record: ${error.message}`);
         } finally {
+            if (path && !this._recording.started)
+                GLib.unlink(path); // scrcpy leaves an empty file
             this._recording = null;
-            this._showRecording(false);
+            this._showRecording(null);
+            application.release();
         }
     }
 
-    _showRecording(on) {
-        this._record.state = GLib.Variant.new_boolean(on);
-        this._recordLabel.label = on ? 'Stop' : 'Record';
-        this._recordLabel.icon_name = on ? 'media-playback-stop-symbolic' : 'media-record-symbolic';
+    /** Shows how long it has been recording, once it really is. */
+    _timeRecording(recording) {
+        const asked = GLib.get_monotonic_time();
+        let from = null;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+            if (recording !== this._recording || this._closed)
+                return GLib.SOURCE_REMOVE;
+            const now = GLib.get_monotonic_time();
+            if (from === null && (recording.started || now - asked > RECORDING_START_SECONDS * 1e6))
+                from = now;
+            if (from !== null) {
+                const seconds = Math.floor((now - from) / 1e6);
+                this._showRecording(`Stop ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    /** With null when not recording. */
+    _showRecording(label) {
+        if (this._closed)
+            return;
+        const stoppable = Boolean(label?.startsWith('Stop'));
+        this._record.state = GLib.Variant.new_boolean(label !== null);
+        this._record.enabled = label === null || stoppable;
+        this._recordLabel.label = label ?? 'Record';
+        this._recordLabel.icon_name = stoppable ? 'media-playback-stop-symbolic' : 'media-record-symbolic';
     }
 
     async _toggleWebcam() {

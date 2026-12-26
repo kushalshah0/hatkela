@@ -85,17 +85,26 @@ async function test() {
     const rings = new TextDecoder().decode(GLib.file_get_contents(
         `${GLib.getenv('PALMDECK_TEST_LOG')}.ring`)[1]).match(/SET_TIMER|DISMISS_TIMER/g).join();
     check('stops ringing', !win._ring.state.unpack() && rings === 'SET_TIMER,DISMISS_TIMER', rings);
+    const recordLabel = () => win._recordLabel.label;
     win._record.activate(null);
-    check('records', await until(() => GLib.file_test(`${GLib.getenv('PALMDECK_TEST_LOG')}.record`, GLib.FileTest.EXISTS)) &&
-        win._recordLabel.label === 'Stop');
+    check('waits until it records', recordLabel() === 'Starting…' && !win._record.enabled, recordLabel());
+    check('then shows the time', await until(() => recordLabel() === 'Stop 0:01') && win._record.enabled, recordLabel());
     const {path: video, done} = win._recording;
-    await wait(300);
     await shoot(win, 'recording');
     win._record.activate(null);
     await done;
     check('stops recording and keeps the video', await until(() => !win._record.state.unpack()) &&
         GLib.file_test(video, GLib.FileTest.EXISTS) && toasts.at(-1).startsWith('Saved Phone '), toasts.at(-1));
     GLib.unlink(video);
+    const never = `${GLib.getenv('PALMDECK_TEST_LOG')}.neverstarts`;
+    GLib.file_set_contents(never, '');
+    win._record.activate(null);
+    await until(() => win._recording && GLib.file_test(win._recording.path, GLib.FileTest.EXISTS));
+    const {path: empty} = win._recording;
+    win._recording.stop();
+    check('keeps no empty video', await until(() => !win._record.state.unpack()) &&
+        !GLib.file_test(empty, GLib.FileTest.EXISTS) && toasts.at(-1).startsWith('Nothing was recorded'), toasts.at(-1));
+    GLib.unlink(never);
     GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.norecord`, '');
     win._record.activate(null);
     check('says why it can’t record', await until(() => toasts.at(-1) === 'Couldn’t record: Could not record') &&

@@ -27,34 +27,47 @@ export async function loadApps(phone) {
     return apps;
 }
 
-/** Starts scrcpy. `done` settles when it ends, with its own error message. */
+/**
+ * Starts scrcpy. `done` settles when it ends, with its own error message.
+ * Two that start at the same moment can get in each other's way on the phone,
+ * so one that never got through is started once more.
+ */
 function start(args) {
-    GLib.mkdir_with_parents(CACHE_DIR, 0o700);
-    const log = `${CACHE_DIR}/scrcpy-${GLib.uuid_string_random()}.log`;
-    // Logging to a file, not a pipe, lets windows outlive this app.
-    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
-    launcher.set_stdout_file_path(log);
-    launcher.setenv('ADB', ADB, true);
-    const process = launcher.spawnv([SCRCPY, ...args]);
-    const done = process.wait_check_async(null)
-        .catch(error => {
-            throw new Error(lastError(log) ?? error.message);
-        })
-        .finally(() => GLib.unlink(log));
-    return {process, done};
+    const job = {};
+    const attempt = async retry => {
+        GLib.mkdir_with_parents(CACHE_DIR, 0o700);
+        const log = `${CACHE_DIR}/scrcpy-${GLib.uuid_string_random()}.log`;
+        // Logging to a file, not a pipe, lets windows outlive this app.
+        const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
+        launcher.set_stdout_file_path(log);
+        launcher.setenv('ADB', ADB, true);
+        job.process = launcher.spawnv([SCRCPY, ...args]);
+        try {
+            await job.process.wait_check_async(null);
+        } catch (error) {
+            const message = lastError(log) ?? error.message;
+            if (!retry || job.stopped || message !== 'Server connection failed')
+                throw new Error(message);
+            await attempt(false);
+        } finally {
+            GLib.unlink(log);
+        }
+    };
+    job.done = attempt(true);
+    return job;
 }
 
 /** A scrcpy without a window that runs until it is stopped. */
 class Background {
     constructor(args) {
-        const {process, done} = start(args);
-        this._process = process;
-        this.done = done;
+        this._job = start(args);
+        this.done = this._job.done;
     }
 
     /** Lets scrcpy finish properly; `done` settles once it has. */
     stop() {
-        this._process.send_signal(2); // SIGINT
+        this._job.stopped = true;
+        this._job.process.send_signal(2); // SIGINT
     }
 }
 
@@ -73,6 +86,15 @@ export class Recording extends Background {
         const path = `${dir}/Phone ${time}.mp4`;
         super(recordArgs({serial: phone.serial, sdk: phone.sdk, quality, path}));
         this.path = path;
+    }
+
+    /** Whether any video is saved yet: the phone needs seconds to start. */
+    get started() {
+        try {
+            return Gio.File.new_for_path(this.path).query_info('standard::size', 0, null).get_size() > 0;
+        } catch {
+            return false;
+        }
     }
 }
 

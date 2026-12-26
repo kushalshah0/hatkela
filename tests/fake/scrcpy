@@ -5,8 +5,12 @@ case "$*" in
     for a in "* Camera com.sec.camera" "* Chrome com.android.chrome" "- Maps com.google.maps" "- Notes org.notes" "- WhatsApp com.whatsapp"; do echo " $a"; done;;
   *--v4l2-sink=*) echo "$*" > "$PALMDECK_TEST_LOG.webcam"; trap 'exit 0' INT; while :; do sleep 0.1; done;;
   *--record=*) for a; do case "$a" in --record=*) file=${a#--record=};; esac; done
+    # The first one fails, as when another scrcpy starts at the same moment.
+    [ -e "$PALMDECK_TEST_LOG.record" ] || { touch "$PALMDECK_TEST_LOG.record"; echo "ERROR: Server connection failed"; exit 1; }
     echo "$*" > "$PALMDECK_TEST_LOG.record"; [ -e "$PALMDECK_TEST_LOG.norecord" ] && { echo "ERROR: Could not record"; exit 1; }
-    trap 'echo video > "$file"; exit 0' INT; while :; do sleep 0.1; done;;
+    # Like the real one: an empty file at first, and no error if stopped then.
+    : > "$file"; trap 'exit 0' INT; sleep 0.8
+    [ -e "$PALMDECK_TEST_LOG.neverstarts" ] || echo video > "$file"; while :; do sleep 0.1; done;;
   *start-app=org.notes*) echo "ERROR: Could not create display"; exit 1;;
   *) echo "$*" >> "$PALMDECK_TEST_LOG"; exec sleep 30;;
 esac
