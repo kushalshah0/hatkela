@@ -10,12 +10,14 @@ import * as Adb from './adb.js';
 import {Alerts} from './alerts.js';
 import {AppsTab} from './apps.js';
 import {ClipboardSync} from './clipboard.js';
+import {editCommands} from './commands.js';
 import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
 import {moreButton} from './more.js';
 import {pairingAddress, webLink} from './parse.js';
 import {PhoneApp} from './phoneapp.js';
+import {Remote} from './remote.js';
 import {PhotosTab} from './photos.js';
 import {Recording, Webcam, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
@@ -90,9 +92,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 this._open({id, name: this._apps.nameOf(id) ?? id});
             },
         });
+        this._remote = new Remote(application, text => this._tell(text));
         this._phoneApp = new PhoneApp({
             onFiles: paths => this._shared(paths),
             onText: text => this._sharedText(text),
+            onRemote: phone => settings.remote && this._remote.open(phone),
             onProblem: text => this._tell(text),
         });
         const openFile = new Gio.SimpleAction({name: 'open-file', parameter_type: new GLib.VariantType('s')});
@@ -132,6 +136,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this._closed = true;
             this._alerts.watch(null);
             this._phoneApp.watch(null);
+            this._remote.close();
             this._clipboardSync.watch(null);
             GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
@@ -160,6 +165,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         options.append('Turn phone screen off while open', 'win.screen-off');
         options.append('Show phone alerts on the desktop', 'win.alerts');
         options.append('Share the clipboard', 'win.clipboard');
+        options.append('Let the phone app control this computer', 'win.remote');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
         camera.append('Front camera', 'win.camera::front');
@@ -168,6 +174,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         menu.append_section('Webcam', camera);
         const tools = new Gio.Menu();
         tools.append('Add phone app…', 'win.phone-app');
+        tools.append('Phone commands…', 'win.commands');
         tools.append('Install app file…', 'win.install');
         tools.append('Pair over Wi-Fi…', 'win.pair');
         tools.append('Refresh app list', 'win.refresh');
@@ -407,6 +414,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('phone-app', () => this._phoneAppDialog()),
         ];
         add('pair', () => this._pairDialog());
+        add('commands', () => editCommands(this, () => this._remote.sendCommands()));
         add('about', () => this._about());
         add('quit', () => {
             this._quitting = true;
@@ -443,7 +451,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this.add_action(choice);
         }
 
-        for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone'], ['clipboard', 'clipboard']]) {
+        for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone'],
+            ['clipboard', 'clipboard'], ['remote', 'remote']]) {
             const option = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(settings[setting]));
             option.connect('activate', action => {
                 settings[setting] = !settings[setting];
@@ -454,6 +463,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 else
                     this._alerts.stop();
                 this._clipboardSync.watch(settings.clipboard ? this._phone : null);
+                if (!settings.remote)
+                    this._remote.close();
             });
             this.add_action(option);
         }
@@ -1008,7 +1019,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _phoneAppDialog() {
         const dialog = new Adw.AlertDialog({
             heading: `Add ${APP_NAME} to ${this._phone.name}?`,
-            body: `A small app that sends files, links and text here from the phone’s Share menu, and reconnects by itself after a restart.\n\nIt is optional and only talks to this computer. You can remove it like any other app.`,
+            body: `A small app that sends files, links and text here from the phone’s Share menu, controls this computer, and reconnects by itself after a restart.\n\nIt is optional and only talks to this computer. You can remove it like any other app.`,
             default_response: 'add', close_response: 'cancel',
         });
         dialog.add_response('cancel', 'Cancel');

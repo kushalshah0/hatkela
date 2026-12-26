@@ -10,7 +10,7 @@ const read = path => new TextDecoder().decode(GLib.file_get_contents(path)[1]);
 
 /** PalmDeck's own app on the phone. It is optional: everything else works without it. */
 export class PhoneApp {
-    /** `page` has onFiles(paths), onText(text) and onProblem(text). */
+    /** `page` has onFiles(paths), onText(text), onRemote(phone) and onProblem(text). */
     constructor(page) {
         this._page = page;
     }
@@ -41,7 +41,12 @@ export class PhoneApp {
 
     _follow(phone) {
         this._log?.stop();
-        this._log = Adb.followPhoneApp(phone.serial, () => this._fetch());
+        this._log = Adb.followPhoneApp(phone.serial, what => {
+            if (what === 'remote')
+                this._page.onRemote(phone);
+            else
+                this._fetch();
+        });
         this._fetch(); // What was shared while this computer was away
     }
 

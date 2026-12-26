@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
             Reconnect.listen(this);
         });
         findViewById(R.id.reconnect_row).setOnClickListener(view -> reconnect.toggle());
+        findViewById(R.id.remote).setOnClickListener(view -> startActivity(new Intent(this, RemoteActivity.class)));
         findViewById(R.id.choose).setOnClickListener(view -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1));

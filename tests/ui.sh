@@ -6,6 +6,7 @@ mkdir "$tmp/cache" "$tmp/config" "$tmp/saved"
 for dir in PICTURES VIDEOS DOWNLOAD; do echo "XDG_${dir}_DIR=\"$tmp/saved\""; done > "$tmp/config/user-dirs.dirs"
 export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" PALMDECK_TEST_LOG="$tmp/log"
 export PALMDECK_WEBCAM=/dev/fake PALMDECK_LOOPBACK="$PWD/tests/fake/pw-loopback"
+export PATH="$PWD/tests/fake:$PATH" XDG_RUNTIME_DIR="$tmp/cache"
 export PALMDECK_SCRCPY_DIR="$PWD/tests/fake" PALMDECK_SHOTS="${PALMDECK_SHOTS:-$tmp}"
 # After the exports: without a login session, its socket is in the cache folder.
 gtk4-broadwayd --address 127.0.0.1 --port 8097 :7 >/dev/null 2>&1 & server=$!

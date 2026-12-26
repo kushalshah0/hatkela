@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Graphene from 'gi://Graphene';
 import * as Adb from '../src/adb.js';
+import {editCommands} from '../src/commands.js';
 import {showPreview} from '../src/preview.js';
 import {MainWindow} from '../src/window.js';
 
@@ -55,7 +56,49 @@ app.connect('activate', () => test().catch(error => {
     failed++;
 }).finally(() => app.quit()));
 
+/** Pretends to be GNOME's remote input and a music player. */
+function fakeDesktop() {
+    const input = [];
+    const played = [];
+    const song = {status: 'Playing'};
+    const own = (name, path, xml, methods) => {
+        for (const info of Gio.DBusNodeInfo.new_for_xml(`<node>${xml}</node>`).interfaces) {
+            Gio.DBus.session.register_object(path, info, (_c, _s, _p, _i, method, args, invocation) =>
+                invocation.return_value(methods(method, args.recursiveUnpack())),
+            (_c, _s, _p, _i, property) => property === 'PlaybackStatus' ? GLib.Variant.new_string(song.status)
+                : new GLib.Variant('a{sv}', {
+                    'xesam:title': GLib.Variant.new_string('Resham'), 'xesam:artist': new GLib.Variant('as', ['Asha']),
+                    'mpris:artUrl': GLib.Variant.new_string(Gio.File.new_for_path('data/icons/' + song.icon).get_uri()),
+                }), null);
+        }
+        Gio.DBus.session.own_name(name, 0, null, null);
+    };
+    song.icon = Gio.File.new_for_path('data/icons').enumerate_children('standard::name', 0, null).next_file(null).get_name();
+    const M = 'org.gnome.Mutter.RemoteDesktop';
+    const method = (name, types) => `<method name="${name}">${[...types].map(t => `<arg type="${t}" direction="in"/>`).join('')}</method>`;
+    own(M, '/org/gnome/Mutter/RemoteDesktop',
+        `<interface name="${M}"><method name="CreateSession"><arg type="o" direction="out"/></method></interface>`,
+        () => new GLib.Variant('(o)', ['/session']));
+    own(M, '/session', `<interface name="${M}.Session">${method('Start', '')}${method('Stop', '')}${
+        method('NotifyPointerMotionRelative', 'dd')}${method('NotifyPointerButton', 'ib')}${
+        method('NotifyPointerAxis', 'ddu')}${method('NotifyKeyboardKeysym', 'ub')}</interface>`,
+    (name, args) => {
+        input.push([name.replace('Notify', ''), ...args].join(' '));
+        return null;
+    });
+    own('org.mpris.MediaPlayer2.test', '/org/mpris/MediaPlayer2', `<interface name="org.mpris.MediaPlayer2.Player">${
+        ['Play', 'Pause', 'PlayPause', 'Next', 'Previous'].map(name => method(name, '')).join('')
+    }<property name="PlaybackStatus" type="s" access="read"/><property name="Metadata" type="a{sv}" access="read"/></interface>`,
+    name => {
+        played.push(name);
+        song.status = {Play: 'Playing', Pause: 'Paused'}[name] ?? song.status;
+        return null;
+    });
+    return {input, played, song};
+}
+
 async function test() {
+    Gtk.Settings.get_default().gtk_xft_dpi = 96 * 1024; // The off-screen display has none
     const win = new MainWindow(app);
     const toasts = [];
     win._toast = text => toasts.push(text);
@@ -574,6 +617,77 @@ async function test() {
     await battery(99, true);
     await battery(100, true);
     check('also once', alerts.length === 4, alerts);
+
+    // The phone's remote
+    const {input, played, song} = fakeDesktop();
+    const phoneName = `palmdeck-${'ab'.repeat(16)}`;
+    put('remote', `${phoneName} secret1\n`);
+    const service = new Gio.SocketService();
+    service.add_address(Gio.UnixSocketAddress.new(`${GLib.getenv('PALMDECK_TEST_LOG')}.socket`),
+        Gio.SocketType.STREAM, Gio.SocketProtocol.DEFAULT, null);
+    let peer, heard = [];
+    service.connect('incoming', (_service, connection) => {
+        peer = connection;
+        heard = [];
+        Adb.readLines(connection.get_input_stream(), lines => heard.push(...lines.map(line => JSON.parse(line)))).catch(() => {});
+        return true;
+    });
+    service.start();
+    const say = line => peer.get_output_stream().write_all(new TextEncoder().encode(`${line}\n`), null);
+    const last = key => heard.findLast(message => key in message)?.[key];
+    const page = {serial: 'FAKE1'};
+    const opened = win._remote.open(page);
+    await until(() => peer);
+    say('wrong');
+    say('key Return');
+    await opened;
+    check('refuses another app on the phone', !heard.length && !input.length, [heard, input]);
+    peer = null;
+    const remoteOpen = win._remote.open(page);
+    await until(() => peer);
+    say('secret1');
+    check('remote shows the song and volume', await until(() => last('media')) && last('media').title === 'Resham' &&
+        last('media').artist === 'Asha' && last('media').playing && last('media').volume === 40, JSON.stringify(heard));
+    check('remote gets the cover', await until(() => last('cover')) && last('cover').startsWith('/9j/'));
+    check('remote gets only names of commands', last('commands').length === 2 && !JSON.stringify(last('commands')).includes('xdg'));
+    check('no input session before the first touch', !input.length);
+    say('move 3.50 -2\nmove x 1\nbutton 3 1\nbutton 3 0\nbutton 9 1\nscroll 0 4\nkey Next\nkey Nonsense');
+    say(`type ${GLib.base64_encode(new TextEncoder().encode('Aé\u0915😀'))}`);
+    const wanted = ['Start', 'PointerMotionRelative 3.5 -2', 'PointerButton 273 true', 'PointerButton 273 false', 'PointerAxis 0 4 0',
+        ...[Gdk.KEY_Next, 65, 233, Gdk.unicode_to_keyval(0x915), Gdk.unicode_to_keyval(0x1f600)]
+            .flatMap(key => [`KeyboardKeysym ${key} true`, `KeyboardKeysym ${key} false`])];
+    await until(() => input.length >= wanted.length);
+    await wait(200);
+    check('remote moves, clicks and types in order', input.join() === wanted.join(), input.join('\n'));
+    say('media Next\nmedia Quit');
+    check('remote presses media keys', await until(() => played.length) && played.join() === 'Next', played);
+    for (let level = 41; level <= 60; level++)
+        say(`volume ${level}`);
+    say('volume 900');
+    check('volume ends at the newest', await until(() => text('speaker').trim() === '60') &&
+        text('speakers').trim().split('\n').length < 20, text('speakers'));
+    const editor = editCommands(win, () => win._remote.sendCommands());
+    await wait(300);
+    editor.name.text = 'Mark';
+    check('a command needs both parts', !editor.add.sensitive);
+    editor.command.text = 'echo "$HOME" > "$PALMDECK_TEST_LOG.ran"';
+    editor.add.emit('clicked');
+    check('the phone gets the new command', await until(() => last('commands').length === 3) && editor.rows().length === 3);
+    say('run nothing; touch /tmp/no');
+    say(`run ${last('commands')[2].id}`);
+    check('runs only what is in the list', await until(() => GLib.file_test(`${GLib.getenv('PALMDECK_TEST_LOG')}.ran`, GLib.FileTest.EXISTS)));
+    await shoot(win, 'commands');
+    editor.dialog.force_close();
+    say('ring');
+    check('rings loudly', await until(() => last('ringing')) && await until(() => text('sound').trim().split('\n').length > 1) &&
+        text('speaker').trim() === '90', text('speaker'));
+    await shoot(win._remote._bell._window, 'ringing');
+    say('ring');
+    check('stops and puts the volume back', await until(() => last('ringing') === false && text('speaker').trim() === '60'), text('speaker'));
+    peer.close(null);
+    await remoteOpen;
+    check('ends the input session with the remote', await until(() => input.at(-1) === 'Stop') &&
+        await until(() => text('sent').includes('forward --remove')), input.at(-1));
 
     win.emit('close-request'); // close() waits for dialogs, which need a viewer to go
     await wait(300);

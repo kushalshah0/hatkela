@@ -6,6 +6,9 @@ case "$*" in
     until [ "$(wc -l 2>/dev/null < "$PALMDECK_TEST_LOG.connects")" -ge 2 ] 2>/dev/null; do sleep 0.1; done
     printf '000dFAKE1\tdevice\n'; until [ -e "$PALMDECK_TEST_LOG.asked" ]; do sleep 0.1; done; sleep 2.5
     printf '0031FAKE1\tdevice\n192.168.1.5:4000\tdevice\nOLD\toffline\n'; exec sleep 60;;
+  *"cat "*palmdeck/files/remote) cat "$PALMDECK_TEST_LOG.remote";;
+  *" forward --remove "*) echo "$*" >> "$PALMDECK_TEST_LOG.sent"; rm -f "${5#localfilesystem:}";;
+  *" forward "*) ln -sf "$PALMDECK_TEST_LOG.socket" "${4#localfilesystem:}";;
   *"app_process / Clipboard"*) echo ready; echo "$(printf 'from phone' | base64)"; cat >> "$PALMDECK_TEST_LOG.clipboard";;
   *"--method press"*) echo "$*" >> "$PALMDECK_TEST_LOG.press"; [ -e "$PALMDECK_TEST_LOG.gone" ] && echo 'Error while accessing provider' || echo 'Result: null'; exit 0;;
   *logcat*PalmDeck*) touch "$PALMDECK_TEST_LOG.ready"; exec tail -n +1 -f "$PALMDECK_TEST_LOG.ready";;

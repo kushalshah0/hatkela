@@ -4,7 +4,7 @@
 
 See and control your Android phone from Linux. The phone in your palm, on a deck at your desk.
 
-Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing has to be installed on the phone.
+Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing has to be installed on the phone, but there is an optional app that lets the phone control the computer too.
 
 In *Files*, search the phone's storage, memory card and USB drives, and look at pictures, PDFs, videos, sound and text before you save them. You can also rename, delete and make folders.
 
@@ -37,13 +37,22 @@ On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on
 Optional. *Add phone app* in the menu puts a small app on the phone that:
 
 - sends files, links and text to this computer from the phone's *Share* menu
+- controls this computer: touchpad and keyboard, music and volume, slides, and commands you choose under *Phone commands* in the menu
+- rings this computer when you can't find it
+- lets you answer messages and press other notification buttons from the desktop
 - turns wireless debugging back on after a restart, on Wi-Fi where you have used PalmDeck
+
+The touchpad, keyboard and slides need GNOME. The phone can only run the commands on your list, but someone who holds your unlocked phone can type on your computer; turn *Let the phone app control this computer* off in the menu if you don't want that.
 
 It talks to PalmDeck over adb, so it opens no ports and has no internet access. After changing `phone/`, raise `phone/version` and run `scripts/build-phone-app.sh`.
 
 ## Alerts
 
 PalmDeck shows the phone's new notifications, incoming calls (with *Silence* and *Decline*) and a low or full battery on your desktop. It keeps running when you close the window; choose *Quit* in the menu to stop it, or turn the alerts off there.
+
+## Clipboard
+
+Text you copy on one is ready to paste on the other. Passwords that a password manager marks as secret are not shared. Turn it off with *Share the clipboard* in the menu.
 
 ## Webcam
 

@@ -36,6 +36,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".RemoteActivity" android:label="Remote" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+
         <!-- What the computer reads. It only answers adb, see Bridge.java. -->
         <provider
             android:name=".Bridge"

@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$1" >> "$PALMDECK_TEST_LOG.sound"
+exec sleep 0.3

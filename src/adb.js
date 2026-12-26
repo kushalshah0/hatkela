@@ -429,7 +429,23 @@ export async function installApp(serial, path) {
 
 /** Calls back when the phone app has something for this computer. */
 export const followPhoneApp = (serial, onCall) =>
-    new PhoneLog(serial, '-b main -s PalmDeck:I', line => line.startsWith('I/PalmDeck'), onCall);
+    new PhoneLog(serial, '-b main -s PalmDeck:I', line => line.match(/^I\/PalmDeck.*?: (\w+)/)?.[1], onCall);
+
+const REMOTE = `${GLib.get_user_runtime_dir()}/palmdeck-remote`;
+
+/**
+ * Opens a connection to the remote on the phone. Its name and secret are in a
+ * file that other apps on the phone can't read or write.
+ */
+export async function openRemote(serial) {
+    const [name, secret] = (await shell(serial, `cat ${APP_FILES}/remote`)).trim().split(' ');
+    if (!/^palmdeck-[0-9a-f]{32}$/.test(name) || !secret)
+        throw new Error('The remote on the phone is closed');
+    await adb('-s', serial, 'forward', `localfilesystem:${REMOTE}`, `localabstract:${name}`);
+    return {path: REMOTE, secret};
+}
+
+export const closeRemote = serial => adb('-s', serial, 'forward', '--remove', `localfilesystem:${REMOTE}`);
 
 /** Its version number, or 0 when it isn't on the phone. */
 export async function phoneAppVersion(serial) {

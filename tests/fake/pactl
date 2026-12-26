@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  get-sink-volume) echo "Volume: front-left: 26214 /  $(cat "$PALMDECK_TEST_LOG.speaker" 2>/dev/null || echo 40)% / -23.88 dB";;
+  set-sink-volume) echo "${3%\%}" > "$PALMDECK_TEST_LOG.speaker"; echo "${3%\%}" >> "$PALMDECK_TEST_LOG.speakers";;
+  get-sink-mute) echo 'Mute: no';;
+esac
