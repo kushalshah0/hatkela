@@ -6,7 +6,7 @@ const path = `${CONFIG_DIR}/settings.json`;
 
 export const settings = {quality: 'balanced', screenOff: false, favourites: [], lastAddress: null, camera: 'front', microphone: true,
     alerts: true, clipboard: true, toldBackground: false,
-    remote: true, commands: [
+    remote: true, pauseMusic: true, commands: [
         {id: 'lock', name: 'Lock', command: 'xdg-screensaver lock'},
         {id: 'power', name: 'Shut down', command: 'gnome-session-quit --power-off'}, // Asks first
     ]};

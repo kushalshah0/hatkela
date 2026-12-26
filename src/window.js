@@ -165,6 +165,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         options.append('Turn phone screen off while open', 'win.screen-off');
         options.append('Show phone alerts on the desktop', 'win.alerts');
         options.append('Share the clipboard', 'win.clipboard');
+        options.append('Pause music during calls', 'win.pause-music');
         options.append('Let the phone app control this computer', 'win.remote');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
@@ -452,7 +453,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         }
 
         for (const [name, setting] of [['screen-off', 'screenOff'], ['alerts', 'alerts'], ['microphone', 'microphone'],
-            ['clipboard', 'clipboard'], ['remote', 'remote']]) {
+            ['clipboard', 'clipboard'], ['pause-music', 'pauseMusic'], ['remote', 'remote']]) {
             const option = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(settings[setting]));
             option.connect('activate', action => {
                 settings[setting] = !settings[setting];

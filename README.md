@@ -50,6 +50,8 @@ It talks to PalmDeck over adb, so it opens no ports and has no internet access. 
 
 PalmDeck shows the phone's new notifications, incoming calls (with *Silence* and *Decline*) and a low or full battery on your desktop. It keeps running when you close the window; choose *Quit* in the menu to stop it, or turn the alerts off there.
 
+Music on this computer pauses during a call and plays on after it.
+
 ## Clipboard
 
 Text you copy on one is ready to paste on the other. Passwords that a password manager marks as secret are not shared. Turn it off with *Share the clipboard* in the menu.

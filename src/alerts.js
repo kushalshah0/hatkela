@@ -2,11 +2,14 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import * as Adb from './adb.js';
+import {pausePlayers, resumePlayers} from './desktop.js';
 import {numberKey} from './parse.js';
 import {askReply} from './reply.js';
+import {settings} from './settings.js';
 
 const SETTLE_MS = 700; // Several notifications often arrive together
 const RINGING_SECONDS = 2;
+const TALKING_SECONDS = 4;
 const MANY = 5; // From here, one message for all of them
 const LOW = 20;
 const BUTTONS = 3; // More don't fit in GNOME's notifications
@@ -160,6 +163,8 @@ export class Alerts {
             // The phone can announce a call just before it reports the ringing.
             for (let tries = 0; phone && phone === this._phone && tries < 3; tries++) {
                 const {state, number} = await Adb.getCall(phone.serial);
+                if (state !== 'idle')
+                    this._pauseMusic(phone).catch(logError);
                 if (state === 'ringing') {
                     if (!shown) {
                         const name = number && this._contacts?.get(numberKey(number));
@@ -181,6 +186,25 @@ export class Alerts {
                 this._application.withdraw_notification('call');
                 this._readContacts(phone); // In case the caller gets saved
             }
+        }
+    }
+
+    /** Pauses what plays on this computer until the call is over. */
+    async _pauseMusic(phone) {
+        if (this._pausing || !settings.pauseMusic)
+            return;
+        this._pausing = true;
+        try {
+            const paused = await pausePlayers();
+            if (!paused.length)
+                return;
+            do
+                await wait(TALKING_SECONDS);
+            while (phone === this._phone && (await Adb.getCall(phone.serial)).state !== 'idle');
+            if (phone === this._phone)
+                await resumePlayers(paused);
+        } finally {
+            this._pausing = false;
         }
     }
 

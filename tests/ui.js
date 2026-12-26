@@ -689,6 +689,15 @@ async function test() {
     check('ends the input session with the remote', await until(() => input.at(-1) === 'Stop') &&
         await until(() => text('sent').includes('forward --remove')), input.at(-1));
 
+    played.length = 0;
+    put('ringing', '');
+    arrives('flags=ONGOING_EVENT category=call');
+    check('pauses music for a call', await until(() => played.length) && played.join() === 'Pause', played);
+    await wait(1000);
+    check('and waits for its end', played.length === 1, played);
+    GLib.unlink(`${GLib.getenv('PALMDECK_TEST_LOG')}.ringing`);
+    check('then plays on', await until(() => played.length === 2) && played[1] === 'Play', played);
+
     win.emit('close-request'); // close() waits for dialogs, which need a viewer to go
     await wait(300);
     if (win.visible && !closed) {
