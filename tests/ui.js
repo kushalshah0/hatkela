@@ -1,0 +1,117 @@
+// Drives the real window against tests/fake. Run with tests/ui.sh.
+import Adw from 'gi://Adw?version=1';
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk?version=4.0';
+import Graphene from 'gi://Graphene';
+import * as Adb from '../src/adb.js';
+import {MainWindow} from '../src/window.js';
+
+const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+const shots = GLib.getenv('HATKELA_SHOTS');
+let failed = 0;
+const check = (name, ok, detail = '') => {
+    print(`${ok ? 'ok  ' : 'FAIL'} ${name} ${ok ? '' : detail}`);
+    failed += ok ? 0 : 1;
+};
+async function until(test) {
+    for (let i = 0; i < 100 && !test(); i++)
+        await wait(100);
+    return test();
+}
+async function shoot(win, name) {
+    let w, h, node;
+    const drawn = await until(() => {
+        [w, h] = [win.get_width(), win.get_height()];
+        const snapshot = new Gtk.Snapshot();
+        new Gtk.WidgetPaintable({widget: win}).snapshot(snapshot, w, h);
+        node = snapshot.to_node();
+        return node;
+    });
+    if (!drawn) {
+        print(`skip picture ${name}: nothing drawn`);
+        return;
+    }
+    win.get_renderer().render_texture(node, new Graphene.Rect().init(0, 0, w, h))
+        .save_to_png(`${shots}/${name}.png`);
+}
+const names = win => Array.from({length: win._appModel.n_items}, (_, i) => win._appModel.get_item(i).app.name);
+const log = () => {
+    try {
+        return new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('HATKELA_TEST_LOG'))[1]).trim().split('\n');
+    } catch {
+        return [];
+    }
+};
+
+const app = new Adw.Application({application_id: 'io.github.kushalshah0.HatkelaTest'});
+app.connect('activate', () => test().catch(error => {
+    logError(error);
+    failed++;
+}).finally(() => app.quit()));
+
+async function test() {
+    const win = new MainWindow(app);
+    const toasts = [];
+    win._toast = text => toasts.push(text);
+    win.present();
+    check('starts with no phone', win._stack.visible_child_name === 'status');
+    await wait(200);
+    await shoot(win, 'no-phone');
+    check('retries a refused connection and loads apps', await until(() => win._appModel.n_items === 5), names(win));
+    check('replaces an old adb server', GLib.file_test(`${GLib.getenv('HATKELA_TEST_LOG')}.server`, GLib.FileTest.EXISTS));
+    check('asks again when the phone does not answer', win._phone.serial === 'FAKE1');
+    await wait(3000);
+    check('USB and Wi-Fi shown as one phone', win._phones.length === 1 && win._phone.serial === 'FAKE1');
+    await wait(300);
+    check('battery', win._details.label === 'USB · Battery 81%, charging', win._details.label);
+
+    const app_ = name => win._apps.find(({name: n}) => n === name);
+    win._toggleFavourite(app_('WhatsApp'));
+    check('favourite moves to top', names(win)[0] === 'WhatsApp');
+    await wait(300);
+    await shoot(win, 'phone');
+    win._search.text = 'map';
+    check('search filters', await until(() => names(win).join() === 'Maps'));
+    win._search.text = '';
+
+    Gtk.Widget.prototype.activate_action.call(win, 'win.open-phone', null);
+    win._open(app_('Camera'));
+    win._open(app_('Chrome'));
+    check('opens three windows', await until(() => log().length === 3), log());
+    check('only one window has sound', log().filter(line => !line.includes('--no-audio')).length === 1);
+    await win._open(app_('Maps'));
+    check('limits app windows', toasts.at(-1).startsWith('Close an app first'), toasts.at(-1));
+    await win._open();
+    check('no duplicate window', toasts.at(-1) === 'Galaxy A17 5G is already open', toasts.at(-1));
+    win._windows._open.clear();
+    await win._open(app_('Notes'));
+    check('shows scrcpy errors', toasts.at(-1) === 'Could not create display', toasts.at(-1));
+
+    await Adb.pair('1.2.3.4:5', '123456');
+    check('pairs with the right code', true);
+    check('rejects a wrong code', await Adb.pair('1.2.3.4:5', '000000').then(() => false, () => true));
+    const form = win._pairDialog();
+    check('knows the network part', /^(\d+\.){3}$/.test(form.prefix));
+    let paired;
+    win._pair = (...args) => (paired = args);
+    form.host.text = `${form.prefix}42:41001`;
+    check('splits a pasted address', form.host.text === '42' && form.port.text === '41001',
+        `${form.host.text} / ${form.port.text}`);
+    check('needs the code', !form.dialog.get_response_enabled('pair'));
+    form.code.text = '123456';
+    check('ready to pair', form.dialog.get_response_enabled('pair'));
+    form.dialog.emit('response', 'pair');
+    check('builds the full address', paired?.join() === `${form.prefix}42:41001,123456`);
+    await wait(400);
+    await shoot(win, 'pair');
+    await win._onDevices([{serial: 'X', state: 'unauthorized'}]);
+    check('asks to allow debugging', win._statusTitle.label === 'Check your phone' && !win.lookup_action('send').enabled);
+    win.close();
+    await wait(200);
+}
+await app.runAsync([]);
+print(failed ? `${failed} failed` : 'All window tests passed');
+imports.system.exit(failed ? 1 : 0);
