@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hatkela
+Comment=See and control your Android phone
+Exec=hatkela
+Icon=io.github.kushalshah0.Hatkela
+Terminal=false
+Categories=Utility;GTK;
+Keywords=android;phone;mirror;scrcpy;
+StartupWMClass=io.github.kushalshah0.Hatkela
