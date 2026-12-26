@@ -6,7 +6,7 @@ See and control your Android phone from Linux. The phone in your palm, on a deck
 
 Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
-In *Files*, search the phone's storage, memory card and USB drives, and look at pictures, PDFs, videos, sound and text before you save them.
+In *Files*, search the phone's storage, memory card and USB drives, and look at pictures, PDFs, videos, sound and text before you save them. You can also rename, delete and make folders.
 
 ## Install
 
@@ -40,11 +40,11 @@ PalmDeck shows the phone's new notifications, incoming calls (with *Silence* and
 
 *Webcam* turns the phone's camera into a camera named PalmDeck for video calls. It needs Android 12 or newer and the `v4l2loopback` driver, which comes with Ubuntu's kernels. The driver is off after a restart, so the first use asks for your password. Hold the phone sideways for a wide picture.
 
+The phone's microphone comes along as *PalmDeck microphone* (turn it off in the menu). It needs PipeWire, which Ubuntu uses by default. Use headphones if others hear an echo.
+
 ## App icons
 
 The phone draws its own app icons for PalmDeck through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.
-
-The phone's microphone comes along as *PalmDeck microphone* (turn it off in the menu). It needs PipeWire, which Ubuntu uses by default. Use headphones if others hear an echo.
 
 ## Test
 

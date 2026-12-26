@@ -37,9 +37,14 @@ case "$*" in
   *" push "*) echo "$4 $5" >> "$PALMDECK_TEST_LOG.push";;
   *"find '/sdcard/' "*"'*song*'"*) echo "$*" >> "$PALMDECK_TEST_LOG.find"
     printf '%s\n' "-rw-rw---- 1 u0_a1 media_rw 2048 2026-01-02 10:00 /sdcard/My Music/song's.mp3" "drwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 /sdcard/My Music/Songs/";;
-  *"find '/sdcard/' "*) ;;
+  *"find '/sdcard/' "*) sleep 0.5;; # So the filter in the open folder is seen first
   *"sm list-volumes"*) printf 'public:179,1 mounted 12AB-34CD\npublic:8,1 unmounted null\n'
     printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n/dev/fuse 64000000 4000000 60000000 7%% /storage/12AB-34CD\n';;
+  *"input keyevent"*VOLUME_DOWN*|*"input keyevent"*ENDCALL*) echo "$*" >> "$PALMDECK_TEST_LOG.answer"; rm -f "$PALMDECK_TEST_LOG.ringing";;
+  *telephony.registry*) if [ -e "$PALMDECK_TEST_LOG.ringing" ]; then printf '    mCallState=0\n    mCallIncomingNumber=\n    mCallState=1\n    mCallIncomingNumber=9800000001\n'
+    else printf '    mCallState=0\n    mCallIncomingNumber=9800000001\n'; fi;;
+  *"mkdir '/sdcard/Taken'"*) echo "mkdir: '/sdcard/Taken': File exists"; exit 1;;
+  *" mkdir "*|*" rm -rf "*|*" mv "*|*"; mv "*) echo "$*" >> "$PALMDECK_TEST_LOG.changes";;
   *"cd '/storage/12AB-34CD'"*) echo "-rw-rw---- 1 u0_a1 media_rw 900 2026-01-02 10:00 card.png";;
   *"cd '/sdcard/My Music'"*) echo "-rw-rw---- 1 u0_a1 media_rw 2048 2026-01-02 10:00 song's.mp3";;
   *"cd '/sdcard'"*) printf '%s\n' "-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 notes.txt" "drwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/";;

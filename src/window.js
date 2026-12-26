@@ -842,6 +842,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             return;
         }
         this._webcamAction.state = GLib.Variant.new_boolean(true);
+        let microphone = null;
         try {
             const device = await webcamDevice();
             if (this._closed)
@@ -863,6 +864,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             logError(error);
             this._toast(`Webcam stopped: ${error.message}`);
         } finally {
+            microphone?.stop();
             this._webcam = null;
             this._webcamAction.state = GLib.Variant.new_boolean(false);
         }
@@ -900,7 +902,6 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 if (link && !entry.text)
                     entry.text = link;
             } catch {
-        let microphone = null;
                 // Nothing copied, or not text.
             }
         });
@@ -913,7 +914,6 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         return {dialog, entry};
     }
 
-            microphone?.stop();
     async _openLink(link) {
         try {
             await Adb.wake(this._phone.serial);

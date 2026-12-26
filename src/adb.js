@@ -207,6 +207,24 @@ export async function listStorages(serial) {
     return parseStorages(await shell(serial, 'sm list-volumes public; df -k /storage/* 2>/dev/null; true'));
 }
 
+export async function makeFolder(serial, path) {
+    await shell(serial, `mkdir ${quote(path)}`);
+}
+
+/** Fails if the new name is taken. */
+export async function renameFile(serial, path, newPath) {
+    const [from, to] = [quote(path), quote(newPath)];
+    // The phone sees "a" and "A" as the same name, so that needs a step between.
+    await shell(serial, path.toLowerCase() === newPath.toLowerCase()
+        ? `mv ${from} ${quote(`${newPath}.palmdeck`)} && mv ${quote(`${newPath}.palmdeck`)} ${to}`
+        : `[ -e ${to} ] && { echo File exists; exit 1; }; mv ${from} ${to}`);
+}
+
+/** Deletes files, and folders with everything in them. */
+export async function deleteFiles(serial, paths) {
+    await shell(serial, `rm -rf ${paths.map(quote).join(' ')}`);
+}
+
 export async function sendFile(serial, path, folder = '/sdcard/Download/') {
     await adb('-s', serial, 'push', path, folder);
 }

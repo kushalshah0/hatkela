@@ -124,8 +124,8 @@ async function test() {
     await wait(200);
     win._webcamAction.activate(null);
     check('webcam off', await until(() => !win._webcamAction.state.unpack()) && toasts.at(-1) === 'Webcam off', toasts.at(-1));
-    win._mediaRow.get_last_child().emit('clicked');
     check('microphone off', await until(() => !GLib.file_test(`/proc/${text('microphone').trim()}`, GLib.FileTest.EXISTS)));
+    win._mediaRow.get_last_child().emit('clicked');
     check('next song', await until(() => text('sent').includes('media_session dispatch next')), text('sent'));
     win.lookup_action('lock').activate(null);
     check('locks', await until(() => toasts.at(-1) === 'Phone locked') &&
@@ -382,6 +382,47 @@ async function test() {
         crumbs() === 'SD card', fileNames());
     files._storageList.emit('row-activated', files._storageList.get_row_at_index(0));
     await until(() => fileNames() === 'My Music,notes.txt');
+
+    files._select.active = true;
+    const pick = position => files._view.emit('activate', position);
+    pick(0);
+    pick(1);
+    check('selects files and folders', files._path === '/sdcard' && files._count.label === '2 selected' &&
+        !files._rename.sensitive, files._count.label);
+    await wait(300);
+    await shoot(win, 'files-select');
+    let ask = files._deleteDialog([...files._chosen.values()]);
+    await wait(400);
+    await shoot(win, 'files-delete');
+    ask.emit('response', 'cancel');
+    ask.force_close();
+    check('deletes nothing without a yes', text('changes') === '');
+    pick(0);
+    check('one can be renamed', files._rename.sensitive);
+    const rename = files._renameDialog([...files._chosen.values()][0]);
+    check('needs a new name', !rename.dialog.get_response_enabled('ok'));
+    rename.entry.text = "it's.txt";
+    await wait(400);
+    await shoot(win, 'files-rename');
+    rename.dialog.emit('response', 'ok');
+    rename.dialog.force_close();
+    check('renames', await until(() => toasts.at(-1) === "Renamed to it's.txt") &&
+        text('changes').includes("[ -e '/sdcard/it'\\''s.txt' ]") && !files._select.active, text('changes'));
+    ask = files._deleteDialog(files._files);
+    await wait(400);
+    ask.emit('response', 'delete');
+    ask.force_close();
+    check('deletes', await until(() => text('changes').includes("rm -rf '/sdcard/My Music' '/sdcard/notes.txt'")), text('changes'));
+    const folder = files._newFolder();
+    folder.entry.text = 'Taken';
+    await wait(400);
+    folder.dialog.emit('response', 'ok');
+    folder.dialog.force_close();
+    check('says when a name is taken', await until(() => toasts.at(-1) === 'That name is already used here'), toasts.at(-1));
+    files._select.active = true;
+    pick(1);
+    await files._saveAll([...files._chosen.values()]);
+    check('saves the selected', toasts.at(-1) === 'Saved 1 item in Downloads' && !files._select.active, toasts.at(-1));
     await files._go('/sdcard/My Music');
     check('opens a folder', fileNames() === "song's.mp3" && crumbs() === 'Internal storage,My Music', `${fileNames()} ${crumbs()}`);
     await wait(300);
@@ -413,35 +454,6 @@ async function test() {
     await win._open(app_('Notes'));
     check('shows scrcpy errors', toasts.at(-1) === 'Could not create display', toasts.at(-1));
 
-    await Adb.pair('1.2.3.4:5', '123456');
-    check('pairs with the right code', true);
-    check('rejects a wrong code', await Adb.pair('1.2.3.4:5', '000000').then(() => false, () => true));
-    const about = win._about();
-    await wait(600);
-    await shoot(win, 'about');
-    about.force_close();
-    const form = win._pairDialog();
-    check('knows the network part', /^(\d+\.){3}$/.test(form.prefix));
-    let paired;
-    win._pair = (...args) => (paired = args);
-    form.host.text = `${form.prefix}42:41001`;
-    check('splits a pasted address', form.host.text === '42' && form.port.text === '41001',
-        `${form.host.text} / ${form.port.text}`);
-    check('needs the code', !form.dialog.get_response_enabled('pair'));
-    form.code.text = '123456';
-    check('ready to pair', form.dialog.get_response_enabled('pair'));
-    form.dialog.emit('response', 'pair');
-    check('builds the full address', paired?.join() === `${form.prefix}42:41001,123456`);
-    await wait(400);
-    await shoot(win, 'pair');
-    await win._onDevices([{serial: 'X', state: 'unauthorized'}]);
-    check('asks to allow debugging', win._statusTitle.label === 'Check your phone' && !win.lookup_action('send').enabled);
-    win.close();
-    await wait(200);
-}
-await app.runAsync([]);
-print(failed ? `${failed} failed` : 'All window tests passed');
-imports.system.exit(failed ? 1 : 0);
     const alerts = [];
     const withdrawn = [];
     win._alerts._notify = (id, title, body) => alerts.push(`${title}|${body}`);
@@ -514,3 +526,32 @@ imports.system.exit(failed ? 1 : 0);
     check('stops listening when turned off', await until(() => !listening()), listening() &&
         new TextDecoder().decode(GLib.file_get_contents(`/proc/${logcat}/cmdline`)[1]).replaceAll('\0', ' '));
 
+    await Adb.pair('1.2.3.4:5', '123456');
+    check('pairs with the right code', true);
+    check('rejects a wrong code', await Adb.pair('1.2.3.4:5', '000000').then(() => false, () => true));
+    const about = win._about();
+    await wait(600);
+    await shoot(win, 'about');
+    about.force_close();
+    const form = win._pairDialog();
+    check('knows the network part', /^(\d+\.){3}$/.test(form.prefix));
+    let paired;
+    win._pair = (...args) => (paired = args);
+    form.host.text = `${form.prefix}42:41001`;
+    check('splits a pasted address', form.host.text === '42' && form.port.text === '41001',
+        `${form.host.text} / ${form.port.text}`);
+    check('needs the code', !form.dialog.get_response_enabled('pair'));
+    form.code.text = '123456';
+    check('ready to pair', form.dialog.get_response_enabled('pair'));
+    form.dialog.emit('response', 'pair');
+    check('builds the full address', paired?.join() === `${form.prefix}42:41001,123456`);
+    await wait(400);
+    await shoot(win, 'pair');
+    await win._onDevices([{serial: 'X', state: 'unauthorized'}]);
+    check('asks to allow debugging', win._statusTitle.label === 'Check your phone' && !win.lookup_action('send').enabled);
+    win.close();
+    await wait(200);
+}
+await app.runAsync([]);
+print(failed ? `${failed} failed` : 'All window tests passed');
+imports.system.exit(failed ? 1 : 0);

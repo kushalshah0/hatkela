@@ -1,3 +1,4 @@
+import Adw from 'gi://Adw?version=1';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -6,7 +7,11 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
+import {fileName} from './parse.js';
 import {clearCopies, showPreview} from './preview.js';
+
+const downloadsDir = () =>
+    GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib.get_home_dir();
 
 const INTERNAL = {name: 'Internal storage', path: '/sdcard', space: null};
 const FOUND = 200; // Search results shown at most
@@ -63,10 +68,42 @@ export class FilesTab {
             bar.append(child);
 
         this._search = new Gtk.SearchEntry({
-            search_delay: 400, margin_start: 12, margin_end: 12, margin_bottom: 6,
+            search_delay: 400, hexpand: true,
         });
         this._search.connect('search-changed', () => this._find());
         this._search.connect('stop-search', () => (this._search.text = ''));
+
+        const newFolder = new Gtk.Button({
+            icon_name: 'folder-new-symbolic', tooltip_text: 'New folder', css_classes: ['flat'],
+        });
+        newFolder.connect('clicked', () => this._newFolder());
+        this._select = new Gtk.ToggleButton({label: 'Select', css_classes: ['flat']});
+        this._select.connect('toggled', () => {
+            this._select.label = this._select.active ? 'Cancel' : 'Select';
+            this._chosen.clear();
+            this._showChosen();
+        });
+        const tools = new Gtk.Box({spacing: 6, margin_start: 12, margin_end: 12, margin_bottom: 6});
+        for (const child of [this._search, newFolder, this._select])
+            tools.append(child);
+
+        this._chosen = new Map(); // Path to file
+        this._rows = new Map(); // Rows on screen to file
+        this._count = new Gtk.Label({xalign: 0, hexpand: true});
+        this._chosenBar = new Gtk.Box({
+            spacing: 6, visible: false,
+            margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
+        });
+        this._chosenBar.append(this._count);
+        const button = (label, onClick, css = []) => {
+            const widget = new Gtk.Button({label, css_classes: css});
+            widget.connect('clicked', onClick);
+            this._chosenBar.append(widget);
+            return widget;
+        };
+        this._rename = button('Rename', () => this._renameDialog([...this._chosen.values()][0]));
+        button('Delete', () => this._deleteDialog([...this._chosen.values()]), ['destructive-action']);
+        button('Save', () => this._saveAll([...this._chosen.values()]), ['suggested-action']);
 
         this._note = new Gtk.Label({
             css_classes: ['caption', 'dim-label'], visible: false, margin_top: 6, margin_bottom: 6,
@@ -80,9 +117,10 @@ export class FilesTab {
 
         this.widget = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
         this.widget.append(bar);
-        this.widget.append(this._search);
+        this.widget.append(tools);
         this.widget.append(this._stack);
         this.widget.append(this._note);
+        this.widget.append(this._chosenBar);
         this._showStorages();
         clearCopies();
 
@@ -121,6 +159,7 @@ export class FilesTab {
             const row = new Gtk.Box({
                 spacing: 12, margin_start: 12, margin_end: 12, margin_top: 6, margin_bottom: 6,
             });
+            row.append(new Gtk.CheckButton({can_target: false, can_focus: false}));
             row.append(new Gtk.Image());
             const text = new Gtk.Box({
                 orientation: Gtk.Orientation.VERTICAL, valign: Gtk.Align.CENTER, hexpand: true,
@@ -134,7 +173,9 @@ export class FilesTab {
             item.child = row;
         });
         factory.connect('bind', (_factory, {child, item: {file}}) => {
-            const icon = child.get_first_child();
+            this._rows.set(child, file);
+            this._showRow(child, file);
+            const icon = child.get_first_child().get_next_sibling();
             if (file.folder)
                 icon.icon_name = 'folder-symbolic';
             else
@@ -148,6 +189,7 @@ export class FilesTab {
             where.label = folder.slice(this._path.length + 1);
             child.get_last_child().label = file.folder ? '' : GLib.format_size(file.size);
         });
+        factory.connect('unbind', (_factory, {child}) => this._rows.delete(child));
         const list = new Gtk.ListView({
             model: new Gtk.NoSelection({model: this._model}), factory,
             single_click_activate: true, css_classes: ['navigation-sidebar'],
@@ -155,7 +197,9 @@ export class FilesTab {
         this._view = list;
         list.connect('activate', (_list, position) => {
             const {file} = this._model.get_item(position);
-            if (file.folder)
+            if (this._select.active)
+                this._choose(file);
+            else if (file.folder)
                 this._go(file.path);
             else
                 showPreview(this.widget, this._phone.serial, file, () => this._save(file.path));
@@ -229,6 +273,7 @@ export class FilesTab {
             this._storage = this._storages.find(storage => `${path}/`.startsWith(`${storage.path}/`)) ?? INTERNAL;
             this._search.text = this._query = '';
             this._found = null;
+            this._select.active = false;
             this._files = last?.files ?? [];
             this._note.visible = false;
             this._showPath();
@@ -343,14 +388,143 @@ export class FilesTab {
 
     async _save(remote) {
         try {
-            const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ??
-                GLib.get_home_dir();
             this._toast(`Saving ${GLib.path_get_basename(remote)}…`);
-            const path = await Adb.download(this._phone.serial, remote, dir);
+            const path = await Adb.download(this._phone.serial, remote, downloadsDir());
             this._toast(`Saved ${GLib.path_get_basename(path)} in Downloads`, path);
         } catch (error) {
             logError(error);
             this._toast('Couldn’t save the file');
+        }
+    }
+
+    // --- Changing files ---
+
+    _choose(file) {
+        if (this._busy)
+            return;
+        if (!this._chosen.delete(file.path))
+            this._chosen.set(file.path, file);
+        this._showChosen();
+    }
+
+    _showRow(row, file) {
+        const check = row.get_first_child();
+        check.visible = this._select.active;
+        check.active = this._chosen.has(file.path);
+    }
+
+    _showChosen() {
+        for (const [row, file] of this._rows)
+            this._showRow(row, file);
+        this._count.label = `${this._chosen.size} selected`;
+        this._rename.sensitive = this._chosen.size === 1;
+        this._chosenBar.visible = this._chosen.size > 0;
+    }
+
+    async _saveAll(files) {
+        const {serial} = this._phone;
+        let saved = 0;
+        this._setBusy(true);
+        try {
+            for (const {path} of files) {
+                this._count.label = `Saving ${saved + 1} of ${files.length}…`;
+                await Adb.download(serial, path, downloadsDir());
+                saved++;
+            }
+            this._toast(`Saved ${saved} ${saved === 1 ? 'item' : 'items'} in Downloads`, downloadsDir());
+        } catch (error) {
+            logError(error);
+            this._toast(`Saved ${saved} of ${files.length}. The phone didn’t send the next one.`);
+        }
+        this._setBusy(false);
+        this._select.active = false;
+    }
+
+    _setBusy(busy) {
+        this._busy = busy;
+        this._chosenBar.sensitive = this._select.sensitive = !busy;
+    }
+
+    /** Asks for a name, then calls back with it. */
+    _nameDialog(heading, button, name, onName) {
+        const entry = new Gtk.Entry({text: name, activates_default: true});
+        const dialog = new Adw.AlertDialog({
+            heading, extra_child: entry, default_response: 'ok', close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('ok', button);
+        dialog.set_response_appearance('ok', Adw.ResponseAppearance.SUGGESTED);
+        const check = () => dialog.set_response_enabled('ok',
+            Boolean(fileName(entry.text)) && fileName(entry.text) !== name);
+        entry.connect('changed', check);
+        check();
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'ok')
+                onName(fileName(entry.text));
+        });
+        dialog.present(this.widget);
+        entry.grab_focus();
+        // Typing replaces the name but keeps the ending, such as .pdf.
+        const end = name.lastIndexOf('.');
+        entry.select_region(0, end > 0 ? [...name.slice(0, end)].length : -1);
+        return {dialog, entry};
+    }
+
+    _newFolder() {
+        const {serial} = this._phone;
+        const folder = this._path;
+        return this._nameDialog('New folder', 'Create', '', name =>
+            this._change(() => Adb.makeFolder(serial, `${folder}/${name}`),
+                `Created ${name}`, 'Couldn’t create the folder'));
+    }
+
+    _renameDialog({path, name}) {
+        const {serial} = this._phone;
+        const folder = path.slice(0, path.lastIndexOf('/'));
+        return this._nameDialog('Rename', 'Rename', name, newName =>
+            this._change(() => Adb.renameFile(serial, path, `${folder}/${newName}`),
+                `Renamed to ${newName}`, 'Couldn’t rename it'));
+    }
+
+    _deleteDialog(files) {
+        const {serial} = this._phone;
+        const what = files.length === 1 ? `“${files[0].name}”` : `${files.length} items`;
+        const inside = files.some(({folder}) => folder) ? ' Folders are deleted with everything inside them.' : '';
+        const dialog = new Adw.AlertDialog({
+            heading: `Delete ${what}?`,
+            body: `This deletes from your phone and can’t be undone.${inside}`,
+            default_response: 'cancel', close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('delete', 'Delete');
+        dialog.set_response_appearance('delete', Adw.ResponseAppearance.DESTRUCTIVE);
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'delete') {
+                this._change(() => Adb.deleteFiles(serial, files.map(({path}) => path)),
+                    `Deleted ${what}`, 'The phone didn’t allow deleting everything');
+            }
+        });
+        dialog.present(this.widget);
+        return dialog;
+    }
+
+    async _change(action, done, failed) {
+        this._setBusy(true);
+        try {
+            await action();
+            this._toast(done);
+        } catch (error) {
+            logError(error);
+            this._toast(error.message.includes('File exists') ? 'That name is already used here' : failed);
+        }
+        this._setBusy(false);
+        this._select.active = false;
+        // Everything found before may have changed.
+        this._history.forEach(last => (last.found = null));
+        await this._go(this._path);
+        if (this._query) {
+            this._query = '';
+            await this._find();
         }
     }
 
