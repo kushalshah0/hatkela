@@ -10,7 +10,7 @@ const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT
     resolve();
     return GLib.SOURCE_REMOVE;
 }));
-const shots = GLib.getenv('HATKELA_SHOTS');
+const shots = GLib.getenv('PALMDECK_SHOTS');
 let failed = 0;
 const check = (name, ok, detail = '') => {
     print(`${ok ? 'ok  ' : 'FAIL'} ${name} ${ok ? '' : detail}`);
@@ -40,13 +40,13 @@ async function shoot(win, name) {
 const names = win => Array.from({length: win._apps.model.n_items}, (_, i) => win._apps.model.get_item(i).app.name);
 const log = () => {
     try {
-        return new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('HATKELA_TEST_LOG'))[1]).trim().split('\n');
+        return new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('PALMDECK_TEST_LOG'))[1]).trim().split('\n');
     } catch {
         return [];
     }
 };
 
-const app = new Adw.Application({application_id: 'io.github.kushalshah0.HatkelaTest'});
+const app = new Adw.Application({application_id: 'io.github.kushalshah0.PalmDeckTest'});
 app.connect('activate', () => test().catch(error => {
     logError(error);
     failed++;
@@ -61,7 +61,7 @@ async function test() {
     await wait(200);
     await shoot(win, 'no-phone');
     check('retries a refused connection and loads apps', await until(() => win._apps.model.n_items === 5), names(win));
-    check('replaces an old adb server', GLib.file_test(`${GLib.getenv('HATKELA_TEST_LOG')}.server`, GLib.FileTest.EXISTS));
+    check('replaces an old adb server', GLib.file_test(`${GLib.getenv('PALMDECK_TEST_LOG')}.server`, GLib.FileTest.EXISTS));
     check('asks again when the phone does not answer', win._phone.serial === 'FAKE1');
     await wait(3000);
     check('USB and Wi-Fi shown as one phone', win._phones.length === 1 && win._phone.serial === 'FAKE1');
@@ -74,7 +74,7 @@ async function test() {
         win._volume.emit('change-value', Gtk.ScrollType.JUMP, level);
     await wait(1000);
     const sent = new TextDecoder().decode(GLib.file_get_contents(
-        `${GLib.getenv('HATKELA_TEST_LOG')}.volume`)[1]).match(/\d+$/gm).join();
+        `${GLib.getenv('PALMDECK_TEST_LOG')}.volume`)[1]).match(/\d+$/gm).join();
     check('dragging the volume sends the first and last', sent === '7,9', sent);
 
     win._ring.activate(null);
@@ -83,7 +83,7 @@ async function test() {
     win._ring.activate(null);
     await wait(200);
     const rings = new TextDecoder().decode(GLib.file_get_contents(
-        `${GLib.getenv('HATKELA_TEST_LOG')}.ring`)[1]).match(/SET_TIMER|DISMISS_TIMER/g).join();
+        `${GLib.getenv('PALMDECK_TEST_LOG')}.ring`)[1]).match(/SET_TIMER|DISMISS_TIMER/g).join();
     check('stops ringing', !win._ring.state.unpack() && rings === 'SET_TIMER,DISMISS_TIMER', rings);
     win._silent.activate(null);
     await wait(300);
@@ -132,14 +132,14 @@ async function test() {
     await wait(300);
     await shoot(win, 'chat');
     messages._reply.emit('clicked');
-    const reply = `${GLib.getenv('HATKELA_TEST_LOG')}.reply`;
+    const reply = `${GLib.getenv('PALMDECK_TEST_LOG')}.reply`;
     check('replies in the phone’s app', await until(() => GLib.file_test(reply, GLib.FileTest.EXISTS)) &&
         new TextDecoder().decode(GLib.file_get_contents(reply)[1]).includes("'smsto:%2B9779800000001'"));
     check('and opens the phone screen', await until(() => log().filter(Boolean).length === 1), log());
     messages.open('7');
     check('no reply to a company name', !messages._reply.visible);
     win._windows._open.clear();
-    GLib.unlink(GLib.getenv('HATKELA_TEST_LOG'));
+    GLib.unlink(GLib.getenv('PALMDECK_TEST_LOG'));
     win._tabs.visible_child_name = 'photos';
     check('photos, with one preview made separately', await until(() => photos._model.n_items === 3));
     await wait(300);
@@ -151,7 +151,7 @@ async function test() {
     check('opens a folder', fileNames() === "song's.mp3" && files._up.sensitive, fileNames());
     await wait(300);
     await shoot(win, 'files');
-    const saveDir = GLib.dir_make_tmp('hatkela-XXXXXX');
+    const saveDir = GLib.dir_make_tmp('palmdeck-XXXXXX');
     const saved = [];
     for (let i = 0; i < 2; i++)
         saved.push(GLib.path_get_basename(await Adb.download('FAKE1', '/sdcard/a.b.txt', saveDir)));
@@ -161,7 +161,7 @@ async function test() {
     GLib.rmdir(saveDir);
     await files.send(['/tmp/x y.txt']);
     const pushed = new TextDecoder().decode(GLib.file_get_contents(
-        `${GLib.getenv('HATKELA_TEST_LOG')}.push`)[1]).trim();
+        `${GLib.getenv('PALMDECK_TEST_LOG')}.push`)[1]).trim();
     check('sends into the open folder', pushed === '/tmp/x y.txt /sdcard/My Music/', pushed);
     win._tabs.visible_child_name = 'apps';
 

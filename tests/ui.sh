@@ -3,8 +3,8 @@
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 mkdir "$tmp/cache"
-export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" HATKELA_TEST_LOG="$tmp/log"
-export HATKELA_SCRCPY_DIR="$PWD/tests/fake" HATKELA_SHOTS="${HATKELA_SHOTS:-$tmp}"
+export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" PALMDECK_TEST_LOG="$tmp/log"
+export PALMDECK_SCRCPY_DIR="$PWD/tests/fake" PALMDECK_SHOTS="${PALMDECK_SHOTS:-$tmp}"
 # After the exports: without a login session, its socket is in the cache folder.
 gtk4-broadwayd --address 127.0.0.1 --port 8097 :7 >/dev/null 2>&1 & server=$!
 trap 'kill $server; rm -rf "$tmp"' EXIT

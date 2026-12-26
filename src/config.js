@@ -1,7 +1,7 @@
 import GLib from 'gi://GLib';
 
-export const APP_NAME = 'Hatkela';
-export const APP_ID = 'io.github.kushalshah0.Hatkela';
+export const APP_NAME = 'PalmDeck';
+export const APP_ID = 'io.github.kushalshah0.PalmDeck';
 
 // Set by scripts/build-deb.sh
 export const VERSION = 'dev';
@@ -9,11 +9,11 @@ export const VERSION = 'dev';
 const root = GLib.path_get_dirname(GLib.path_get_dirname(
     GLib.filename_from_uri(import.meta.url)[0]));
 
-const scrcpyDir = GLib.getenv('HATKELA_SCRCPY_DIR') ?? `${root}/vendor/scrcpy`;
+const scrcpyDir = GLib.getenv('PALMDECK_SCRCPY_DIR') ?? `${root}/vendor/scrcpy`;
 export const ADB = `${scrcpyDir}/adb`;
 export const SCRCPY = `${scrcpyDir}/scrcpy`;
 
 export const ICON_HELPER = `${root}/helper/icons.jar`;
 
-export const CONFIG_DIR = `${GLib.get_user_config_dir()}/hatkela`;
-export const CACHE_DIR = `${GLib.get_user_cache_dir()}/hatkela`;
+export const CONFIG_DIR = `${GLib.get_user_config_dir()}/palmdeck`;
+export const CACHE_DIR = `${GLib.get_user_cache_dir()}/palmdeck`;

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Hatkela
+Name=PalmDeck
 Comment=See and control your Android phone
-Exec=hatkela
-Icon=io.github.kushalshah0.Hatkela
+Exec=palmdeck
+Icon=io.github.kushalshah0.PalmDeck
 Terminal=false
 Categories=Utility;GTK;
 Keywords=android;phone;mirror;scrcpy;
-StartupWMClass=io.github.kushalshah0.Hatkela
+StartupWMClass=io.github.kushalshah0.PalmDeck

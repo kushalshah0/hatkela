@@ -36,12 +36,12 @@ jobs:
       - name: Check that it installs
         run: |
           sudo apt-get install -y ./dist/*.deb
-          /usr/lib/hatkela/vendor/scrcpy/scrcpy --version
-          test -x "$(command -v hatkela)"
+          /usr/lib/palmdeck/vendor/scrcpy/scrcpy --version
+          test -x "$(command -v palmdeck)"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: hatkela-deb
+          name: palmdeck-deb
           path: dist/*.deb
 
       - name: Publish the release

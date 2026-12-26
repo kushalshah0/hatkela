@@ -1,30 +1,30 @@
 <img src="data/icons/128.png" alt="" width="96">
 
-# Hatkela
+# PalmDeck
 
-See and control your Android phone from Linux. *Hatkela* (हत्केला) is Nepali for the palm of the hand.
+See and control your Android phone from Linux. The phone in your palm, on a deck at your desk.
 
 Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
 ## Install
 
-On Ubuntu 24.04 or newer (64-bit Intel or AMD), download the `.deb` from [Releases](https://github.com/kushalshah0/hatkela/releases) and run:
+On Ubuntu 24.04 or newer (64-bit Intel or AMD), download the `.deb` from [Releases](https://github.com/kushalshah0/palmdeck/releases) and run:
 
-    sudo apt install ./hatkela_*_amd64.deb
+    sudo apt install ./palmdeck_*_amd64.deb
 
 ## Run from source
 
 Needs GJS, GTK 4 and libadwaita 1.5 or newer (Ubuntu 24.04 has them).
 
     ./scripts/get-scrcpy.sh   # once: downloads scrcpy 5.2 with adb
-    ./hatkela
+    ./palmdeck
     ./scripts/install-launcher.sh   # optional: adds it to your app list
 
 On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on **Wireless debugging** and choose *Pair over Wi-Fi* in the app. On Samsung phones, turn off Auto Blocker if the setting is greyed out.
 
 ## App icons
 
-The phone draws its own app icons for Hatkela through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.
+The phone draws its own app icons for PalmDeck through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.
 
 ## Test
 
@@ -33,7 +33,7 @@ The phone draws its own app icons for Hatkela through `helper/icons.jar`, a 2 KB
 
 ## Package
 
-    ./scripts/build-deb.sh 0.1.0   # writes dist/hatkela_0.1.0_amd64.deb
+    ./scripts/build-deb.sh 0.1.0   # writes dist/palmdeck_0.1.0_amd64.deb
 
 GitHub Actions tests and builds the same package on every push to `main`. Pushing a tag such as `v0.1.0` publishes it as a release.
 

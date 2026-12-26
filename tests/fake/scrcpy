@@ -4,5 +4,5 @@ case "$*" in
   *--list-apps*) echo "[server] INFO: List of apps:"
     for a in "* Camera com.sec.camera" "* Chrome com.android.chrome" "- Maps com.google.maps" "- Notes org.notes" "- WhatsApp com.whatsapp"; do echo " $a"; done;;
   *start-app=org.notes*) echo "ERROR: Could not create display"; exit 1;;
-  *) echo "$*" >> "$HATKELA_TEST_LOG"; exec sleep 30;;
+  *) echo "$*" >> "$PALMDECK_TEST_LOG"; exec sleep 30;;
 esac

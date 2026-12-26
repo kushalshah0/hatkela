@@ -1,23 +1,23 @@
 #!/bin/sh
 # Pretends to be adb with one phone, connected by USB and Wi-Fi.
 case "$*" in
-  track-devices) [ -e "$HATKELA_TEST_LOG.server" ] || exit 1; printf 0000
+  track-devices) [ -e "$PALMDECK_TEST_LOG.server" ] || exit 1; printf 0000
     # The phone refuses the first connection, like a real one can.
-    until [ "$(wc -l 2>/dev/null < "$HATKELA_TEST_LOG.connects")" -ge 2 ] 2>/dev/null; do sleep 0.1; done
-    printf '000dFAKE1\tdevice\n'; until [ -e "$HATKELA_TEST_LOG.asked" ]; do sleep 0.1; done; sleep 2.5
+    until [ "$(wc -l 2>/dev/null < "$PALMDECK_TEST_LOG.connects")" -ge 2 ] 2>/dev/null; do sleep 0.1; done
+    printf '000dFAKE1\tdevice\n'; until [ -e "$PALMDECK_TEST_LOG.asked" ]; do sleep 0.1; done; sleep 2.5
     printf '0031FAKE1\tdevice\n192.168.1.5:4000\tdevice\nOLD\toffline\n'; exec sleep 60;;
   *getprop*) # The first answer fails, as it can while a connection settles.
-    [ -e "$HATKELA_TEST_LOG.asked" ] || { touch "$HATKELA_TEST_LOG.asked"; echo "error: closed"; exit 1; }
+    [ -e "$PALMDECK_TEST_LOG.asked" ] || { touch "$PALMDECK_TEST_LOG.asked"; echo "error: closed"; exit 1; }
     printf 'FAKE1\nSM-A176B\n36\nGalaxy A17 5G\n';;
   *battery*) printf '  USB powered: true\n  level: 81\n'
     printf '/dev/fuse 200000000 50000000 150000000 25%% /storage/emulated\n[V] volume is 5 in range [0..15]\nzen=0\n';;
-  *"--set "*) echo "$*" >> "$HATKELA_TEST_LOG.volume"; sleep 0.3;;
+  *"--set "*) echo "$*" >> "$PALMDECK_TEST_LOG.volume"; sleep 0.3;;
   *"content://sms"*) d=$(date +%s)
     printf 'Row: 0 thread_id=4, address=+9779800000001, date=%s000, type=1, read=0, body=See you at five?\nBring the, date=12 notes\n' "$d"
     printf 'Row: 1 thread_id=7, address=NTC_Offer, date=1700000000000, type=1, read=1, body=Recharge now\n'
     printf 'Row: 2 thread_id=4, address=9800000001, date=1690000000000, type=2, read=1, body=Row: 9 is mine\n';;
   *data/phones*) echo 'Row: 0 data1=980-000-0001, display_name=Asha, Home';;
-  *SENDTO*) echo "$*" >> "$HATKELA_TEST_LOG.reply";;
+  *SENDTO*) echo "$*" >> "$PALMDECK_TEST_LOG.reply";;
   *"content query"*) for i in 3 2 1; do echo "Row: 0 _id=$i, _data=/storage/emulated/0/DCIM/photo $i.jpg"; done;;
   *"content read"*) base64 -d < "$(dirname "$0")/photo.txt";;
   *" pull "*.thumbnails*) # Photo 1 has no preview, so it needs the slower way.
@@ -25,22 +25,22 @@ case "$*" in
     for i in 3 2; do base64 -d < "$(dirname "$0")/photo.txt" > "$dir/$i.jpg"; done; exit 1;;
   *" pull "*) echo "$4" > "$5";;
   *" push "*icons.jar*) ;;
-  *" push "*) echo "$4 $5" >> "$HATKELA_TEST_LOG.push";;
+  *" push "*) echo "$4 $5" >> "$PALMDECK_TEST_LOG.push";;
   *"cd '/sdcard/My Music'"*) echo "-rw-rw---- 1 u0_a1 media_rw 2048 2026-01-02 10:00 song's.mp3";;
   *"cd '/sdcard'"*) printf '%s\n' "-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 notes.txt" "drwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/";;
   *"activity recents"*) echo "  * Recent #0: Task{1 #6 type=standard A=10:com.google.maps U=0}";;
   *app_process*) # One icon, in the format of helper/icons.jar.
-    base64 -d < "$(dirname "$0")/photo.txt" > "$HATKELA_TEST_LOG.png"
-    size=$(wc -c < "$HATKELA_TEST_LOG.png")
+    base64 -d < "$(dirname "$0")/photo.txt" > "$PALMDECK_TEST_LOG.png"
+    size=$(wc -c < "$PALMDECK_TEST_LOG.png")
     printf '\000\000\000\011org.notes\000\000'
-    printf "\\$(printf %03o $((size / 256)))\\$(printf %03o $((size % 256)))"; cat "$HATKELA_TEST_LOG.png";;
+    printf "\\$(printf %03o $((size / 256)))\\$(printf %03o $((size % 256)))"; cat "$PALMDECK_TEST_LOG.png";;
   *"dumpsys notification"*) cat "$(dirname "$0")/notifications.txt";;
   *set_dnd*) echo 'Unknown command'; exit 1;;
-  *TIMER*) echo "$*" >> "$HATKELA_TEST_LOG.ring";;
+  *TIMER*) echo "$*" >> "$PALMDECK_TEST_LOG.ring";;
   *screencap*) printf 'PNG';;
   pair*) read -r code; [ "$code" = 123456 ] && echo "Successfully paired to $2" || { echo Failed; exit 1; };;
-  "mdns check") [ -e "$HATKELA_TEST_LOG.server" ] && echo "mdns daemon version [fake]";;
-  start-server) touch "$HATKELA_TEST_LOG.server";;
+  "mdns check") [ -e "$PALMDECK_TEST_LOG.server" ] && echo "mdns daemon version [fake]";;
+  start-server) touch "$PALMDECK_TEST_LOG.server";;
   "mdns services") printf 'List of discovered mdns services\nadb-FAKE1-x\t_adb-tls-connect._tcp\t192.168.1.5:4000\n';;
-  connect*) echo "$2" >> "$HATKELA_TEST_LOG.connects"; echo "failed to connect to $2";;
+  connect*) echo "$2" >> "$PALMDECK_TEST_LOG.connects"; echo "failed to connect to $2";;
 esac

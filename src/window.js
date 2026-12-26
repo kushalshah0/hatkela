@@ -659,12 +659,12 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             application_name: APP_NAME,
             application_icon: APP_ID,
             version: VERSION,
-            comments: 'See and control your Android phone from Linux. Hatkela (हत्केला) is Nepali for the palm of the hand.',
+            comments: 'See and control your Android phone from Linux.',
             developer_name: 'Kushal Shah',
             copyright: '© 2026 Kushal Shah',
             license_type: Gtk.License.MIT_X11,
-            website: 'https://github.com/kushalshah0/hatkela',
-            issue_url: 'https://github.com/kushalshah0/hatkela/issues',
+            website: 'https://github.com/kushalshah0/palmdeck',
+            issue_url: 'https://github.com/kushalshah0/palmdeck/issues',
         });
         dialog.add_link('GitHub', 'https://github.com/kushalshah0');
         dialog.add_link('Portfolio', 'https://kushal.is-a.dev');

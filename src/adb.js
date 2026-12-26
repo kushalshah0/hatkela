@@ -110,7 +110,7 @@ export async function setSilent(serial, silent) {
 export async function setRinging(serial, ringing) {
     const extra = 'android.intent.extra.alarm';
     const output = await shell(serial, ringing
-        ? `am start -a android.intent.action.SET_TIMER --ei ${extra}.LENGTH 1 --ez ${extra}.SKIP_UI true --es ${extra}.MESSAGE Hatkela`
+        ? `am start -a android.intent.action.SET_TIMER --ei ${extra}.LENGTH 1 --ez ${extra}.SKIP_UI true --es ${extra}.MESSAGE PalmDeck`
         : 'am start -a android.intent.action.DISMISS_TIMER');
     if (output.includes('Error'))
         throw new Error('The phone’s clock app did not answer');
@@ -126,7 +126,7 @@ export async function getNotifications(serial) {
 
 /** Saves the apps' icons as <package>.png in a folder. */
 export async function getIcons(serial, ids, dir) {
-    const helper = '/data/local/tmp/hatkela-icons.jar';
+    const helper = '/data/local/tmp/palmdeck-icons.jar';
     await adb('-s', serial, 'push', ICON_HELPER, helper);
     GLib.mkdir_with_parents(dir, 0o700);
 
