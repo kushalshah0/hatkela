@@ -6,6 +6,8 @@ See and control your Android phone from Linux. The phone in your palm, on a deck
 
 Open the phone's screen, or run single phone apps in their own windows, over USB or Wi-Fi. Record its screen, read its messages and notifications, and get its photos and files. It is a small GTK app on top of [scrcpy](https://github.com/Genymobile/scrcpy) and adb. Nothing is installed on the phone.
 
+In *Files*, search the phone's storage, memory card and USB drives, and look at pictures, PDFs, videos, sound and text before you save them.
+
 ## Install
 
 On Ubuntu 24.04 or newer (64-bit Intel or AMD), add the PalmDeck repository once:

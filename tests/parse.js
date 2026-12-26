@@ -37,6 +37,13 @@ check('conversations', P.conversations(sms, P.parseContacts('Row: 0 data1=980-00
 check('files', P.parseFiles("total 8\n-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 it's 10.txt\n-rw-rw---- 1 u0_a1 media_rw 5 2026-01-02 10:00 it's 9.txt\ndrwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 My Music/\n"),
     [{name: 'My Music', folder: true, size: 3452}, {name: "it's 9.txt", folder: false, size: 5},
         {name: "it's 10.txt", folder: false, size: 12}]);
+check('found files', P.parseFound("-rw-rw---- 1 u0_a1 media_rw 12 2026-01-02 10:00 /sdcard/z/a b.txt\ndrwxrws--- 2 u0_a1 media_rw 3452 2026-01-02 10:00 /sdcard/z/B/\n"),
+    [{folder: true, size: 3452, path: '/sdcard/z/B', name: 'B'}, {folder: false, size: 12, path: '/sdcard/z/a b.txt', name: 'a b.txt'}]);
+check('search pattern', P.namePattern('a*[1]?\\'), '*a\\*\\[1\\]\\?\\\\*');
+check('storages', P.parseStorages('public:179,1 mounted 12AB-34CD\npublic:8,1 mounted EF01\npublic:8,2 unmounted null\nFilesystem 1K-blocks Used Available Use% Mounted on\n/dev/fuse 100 40 60 40% /storage/emulated\n/dev/fuse 10 4 6 40% /storage/12AB-34CD\n'),
+    [{name: 'Internal storage', path: '/sdcard', space: {total: 102400, free: 61440}},
+        {name: 'SD card', path: '/storage/12AB-34CD', space: {total: 10240, free: 6144}},
+        {name: 'USB drive', path: '/storage/EF01', space: null}]);
 const icon = (id, png) => [0, 0, 0, id.length, ...new TextEncoder().encode(id), 0, 0, 0, png.length, ...png];
 check('icons', P.parseIcons(new Uint8Array([...icon('a.b', [1, 2]), ...icon('c.d', [])]))
     .map(({id, png}) => [id, [...png]]), [['a.b', [1, 2]], ['c.d', []]]);

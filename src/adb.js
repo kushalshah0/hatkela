@@ -3,9 +3,9 @@ import GLib from 'gi://GLib';
 
 import {ADB, ICON_HELPER} from './config.js';
 import {
-    networkPrefix, parseBattery, parseContacts, parseDevices, parseFiles, parseIcons,
-    parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseVolume,
-    takeMessages,
+    namePattern, networkPrefix, parseBattery, parseContacts, parseDevices, parseFiles, parseFound, parseIcons,
+    parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
+    parseVolume, takeMessages,
 } from './parse.js';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
@@ -150,6 +150,16 @@ const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
 
 export async function listFiles(serial, path) {
     return parseFiles(await shell(serial, `cd ${quote(path)} && { ls -lp 2>/dev/null; true; }`));
+}
+
+/** Files and folders with the text in their name, in this folder and all folders inside it. */
+export async function findFiles(serial, path, text, limit) {
+    return parseFound(await shell(serial, `find ${quote(`${path}/`)} -mindepth 1 -iname ${
+        quote(namePattern(text))} -exec ls -ldp {} + 2>/dev/null | head -n ${limit}`));
+}
+
+export async function listStorages(serial) {
+    return parseStorages(await shell(serial, 'sm list-volumes public; df -k /storage/* 2>/dev/null; true'));
 }
 
 export async function sendFile(serial, path, folder = '/sdcard/Download/') {

@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Graphene from 'gi://Graphene';
 import * as Adb from '../src/adb.js';
+import {showPreview} from '../src/preview.js';
 import {MainWindow} from '../src/window.js';
 
 const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -296,6 +297,68 @@ async function test() {
     win._tabs.visible_child_name = 'files';
     const fileNames = () => Array.from({length: files._model.n_items}, (_, i) => files._model.get_item(i).file.name).join();
     check('files, folders first', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());
+    const {_search: search} = files;
+    search.text = 'NOTE';
+    check('filters the open folder at once', await until(() => fileNames() === 'notes.txt'), fileNames());
+    check('says when nothing is found', await until(() => files._message.label === 'Nothing found'), files._message.label);
+    search.text = 'song';
+    check('searches the folders inside', await until(() => fileNames() === "Songs,song's.mp3"), fileNames());
+    await wait(300);
+    await shoot(win, 'files-search');
+    await files.load(win._phone);
+    check('keeps the results when read again', fileNames() === "Songs,song's.mp3", fileNames());
+    search.text = '';
+    check('shows the folder again', await until(() => fileNames() === 'My Music,notes.txt'), fileNames());
+
+    const inside = (widget, type) => {
+        if (widget instanceof type)
+            return widget;
+        for (let child = widget?.get_first_child(); child; child = child.get_next_sibling()) {
+            const found = inside(child, type);
+            if (found)
+                return found;
+        }
+        return null;
+    };
+    const copies = () => GLib.file_test(`${GLib.getenv('XDG_CACHE_HOME')}/palmdeck/files/notes.txt`, GLib.FileTest.EXISTS);
+    const preview = (path, size = 900) => showPreview(files.widget, 'FAKE1',
+        {name: GLib.path_get_basename(path), path, size}, () => files._save(path));
+    let dialog = preview('/sdcard/notes.txt');
+    const shown = await until(() => inside(dialog.child, Gtk.TextView));
+    check('previews a text', shown?.buffer.text.trim() === '/sdcard/notes.txt' && copies(), shown?.buffer.text);
+    await wait(500);
+    await shoot(win, 'preview-text');
+    let closed = false;
+    dialog.connect('closed', () => (closed = true));
+    dialog.force_close();
+    if (await until(() => closed)) // It fades out first, which takes a viewer
+        check('removes the copy after a preview', await until(() => !copies()));
+    else
+        print('skip removes the copy after a preview: nothing drawn');
+    dialog = preview('/sdcard/card.png');
+    check('previews a picture', await until(() => inside(dialog.child, Gtk.Picture)?.paintable));
+    await wait(500);
+    await shoot(win, 'preview-picture');
+    dialog.force_close();
+    dialog = preview('/sdcard/backup.xyz');
+    await wait(60);
+    dialog.close();
+    dialog = preview('/sdcard/film.mp4', 9e8);
+    await wait(500);
+    check('asks before copying a big file', inside(dialog.child, Adw.StatusPage)?.child.get_first_child().label.startsWith('This is a big file'));
+    await shoot(win, 'preview-big');
+    dialog.force_close();
+
+    check('lists the storages', await until(() => files._storages.length === 2), files._storages.length);
+    files._storageMenu.popup();
+    await wait(500);
+    await shoot(win, 'storages');
+    await shoot(files._storageMenu.popover, 'storage-menu');
+    files._storageList.emit('row-activated', files._storageList.get_row_at_index(1));
+    check('opens the SD card', await until(() => fileNames() === 'card.png') && !files._up.sensitive &&
+        files._storageMenu.label === 'SD card' && !files._title.label, fileNames());
+    files._storageList.emit('row-activated', files._storageList.get_row_at_index(0));
+    await until(() => fileNames() === 'My Music,notes.txt');
     await files._go('/sdcard/My Music');
     check('opens a folder', fileNames() === "song's.mp3" && files._up.sensitive, fileNames());
     await wait(300);

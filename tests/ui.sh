@@ -11,4 +11,4 @@ export PALMDECK_SCRCPY_DIR="$PWD/tests/fake" PALMDECK_SHOTS="${PALMDECK_SHOTS:-$
 gtk4-broadwayd --address 127.0.0.1 --port 8097 :7 >/dev/null 2>&1 & server=$!
 trap 'kill $server; rm -rf "$tmp"' EXIT
 sleep 1
-GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 timeout 80 gjs -m tests/ui.js
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 timeout 110 gjs -m tests/ui.js

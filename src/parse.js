@@ -125,6 +125,35 @@ export function parseFiles(text) {
             a.name.localeCompare(b.name, undefined, {numeric: true}));
 }
 
+/** `ls -ldp` on full paths, as sent by findFiles. */
+export function parseFound(text) {
+    return parseFiles(text).map(({name: path, ...file}) =>
+        ({...file, path, name: path.slice(path.lastIndexOf('/') + 1)}))
+        .sort((a, b) => b.folder - a.folder ||
+            a.name.localeCompare(b.name, undefined, {numeric: true}));
+}
+
+/** The text as a `find -iname` pattern that matches any name containing it. */
+export function namePattern(text) {
+    return `*${text.replace(/[\\*?[\]]/g, '\\$&')}*`;
+}
+
+/** `sm list-volumes public` and `df -k`: SD cards and USB drives, after the phone's own storage. */
+export function parseStorages(text) {
+    const space = mount => {
+        const line = text.split(/\r?\n/).map(row => row.split(/\s+/)).find(row => row[5] === mount);
+        return line ? {total: Number(line[1]) * 1024, free: Number(line[3]) * 1024} : null;
+    };
+    return [
+        {name: 'Internal storage', path: '/sdcard', space: space('/storage/emulated')},
+        // Android gives memory cards the device number 179.
+        ...[...text.matchAll(/^public:(\d+)\S* mounted (\S+)/gm)].map(([, major, id]) => ({
+            name: major === '179' ? 'SD card' : 'USB drive',
+            path: `/storage/${id}`, space: space(`/storage/${id}`),
+        })),
+    ];
+}
+
 /** What helper/icons.jar prints: package name and PNG, each after its length. */
 export function parseIcons(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
