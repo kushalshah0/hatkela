@@ -22,6 +22,10 @@ Needs GJS, GTK 4 and libadwaita 1.5 or newer (Ubuntu 24.04 has them).
 
 On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on **Wireless debugging** and choose *Pair over Wi-Fi* in the app. On Samsung phones, turn off Auto Blocker if the setting is greyed out.
 
+## Webcam
+
+*Webcam* turns the phone's camera into a camera named PalmDeck for video calls. It needs Android 12 or newer and the `v4l2loopback` driver, which comes with Ubuntu's kernels. The driver is off after a restart, so the first use asks for your password. Hold the phone sideways for a wide picture.
+
 ## App icons
 
 The phone draws its own app icons for PalmDeck through `helper/icons.jar`, a 2 KB program run over adb. After changing `helper/src`, rebuild it with `scripts/build-helper.sh`.

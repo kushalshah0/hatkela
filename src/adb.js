@@ -239,6 +239,24 @@ async function saveOutput(serial, command, path) {
     }
 }
 
+/** Presses a media key: play-pause, next or previous. */
+export async function pressMediaKey(serial, key) {
+    await shell(serial, `cmd media_session dispatch ${key}`);
+}
+
+export async function openLink(serial, link) {
+    const output = await shell(serial, `am start -a android.intent.action.VIEW -d ${quote(link)}`);
+    if (output.includes('Error'))
+        throw new Error('No app on the phone opens this link');
+}
+
+/** Installs an .apk, or updates the app and keeps its data. */
+export async function installApp(serial, path) {
+    const output = await adb('-s', serial, 'install', '-r', path);
+    if (!output.includes('Success'))
+        throw new Error(output.trim());
+}
+
 export async function wake(serial) {
     await shell(serial, 'input keyevent KEYCODE_WAKEUP');
 }

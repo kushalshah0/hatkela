@@ -19,6 +19,9 @@ const PhotoItem = GObject.registerClass(class PhotoItem extends GObject.Object {
     }
 });
 
+const picturesDir = () =>
+    GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.get_home_dir();
+
 /** The phone's photos, newest first. Clicking one saves it and opens it. */
 export class PhotosTab {
     constructor(toast) {
@@ -28,21 +31,53 @@ export class PhotosTab {
         this._model = new Gio.ListStore({item_type: PhotoItem.$gtype});
 
         const factory = new Gtk.SignalListItemFactory();
-        factory.connect('setup', (_factory, item) => (item.child = new Gtk.Picture({
-            content_fit: Gtk.ContentFit.COVER, width_request: 110, height_request: 110,
-        })));
-        factory.connect('bind', (_factory, {child, item}) => {
-            child.set_filename(item.preview);
-            child.tooltip_text = GLib.path_get_basename(item.photo.path);
+        factory.connect('setup', (_factory, item) => {
+            const tile = new Gtk.Overlay({child: new Gtk.Picture({
+                content_fit: Gtk.ContentFit.COVER, width_request: 110, height_request: 110,
+            })});
+            tile.add_overlay(new Gtk.Image({
+                icon_name: 'object-select-symbolic', css_classes: ['photo-check'],
+                halign: Gtk.Align.END, valign: Gtk.Align.START,
+            }));
+            item.child = tile;
         });
-        factory.connect('unbind', (_factory, {child}) => child.set_filename(null));
+        factory.connect('bind', (_factory, {child, item}) => {
+            child.child.set_filename(item.preview);
+            child.tooltip_text = GLib.path_get_basename(item.photo.path);
+            item.tile = child;
+            this._showChosen(item);
+        });
+        factory.connect('unbind', (_factory, {child, item}) => {
+            child.child.set_filename(null);
+            item.tile = null;
+        });
 
         const grid = new Gtk.GridView({
             model: new Gtk.NoSelection({model: this._model}), factory,
             single_click_activate: true, min_columns: 2, max_columns: 8,
         });
-        grid.connect('activate', (_grid, position) =>
-            this._save(this._model.get_item(position).photo));
+        grid.connect('activate', (_grid, position) => {
+            const item = this._model.get_item(position);
+            if (this._select.active)
+                this._choose(item);
+            else
+                this._save(item.photo);
+        });
+
+        this._chosen = new Set();
+        this._select = new Gtk.ToggleButton({label: 'Select', css_classes: ['flat']});
+        this._select.connect('toggled', () => this._clearChosen());
+        this._saveChosen = new Gtk.Button({visible: false, css_classes: ['suggested-action']});
+        this._saveChosen.connect('clicked', () => this._saveAll());
+        this._hint = new Gtk.Label({
+            xalign: 0, hexpand: true, css_classes: ['caption', 'dim-label'],
+            ellipsize: Pango.EllipsizeMode.END,
+        });
+        const bar = new Gtk.Box({
+            spacing: 6, margin_start: 12, margin_end: 12, margin_top: 2, margin_bottom: 6,
+        });
+        for (const child of [this._hint, this._saveChosen, this._select])
+            bar.append(child);
 
         this._message = new Gtk.Label({
             css_classes: ['dim-label'], wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR,
@@ -50,12 +85,17 @@ export class PhotosTab {
         this.widget = new Gtk.Stack({vexpand: true});
         this.widget.add_named(this._message, 'message');
         this._more = moreButton(() => this._showMore());
-        this.widget.add_named(withMore(grid, this._more), 'photos');
+        const page = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL});
+        page.append(bar);
+        page.append(withMore(grid, this._more));
+        this.widget.add_named(page, 'photos');
+        this._clearChosen();
     }
 
     async load(phone) {
         if (phone.id !== this._phone?.id) {
             this._model.remove_all();
+            this._select.active = false;
             this._shown = PAGE;
             this._all = [];
             this._more.visible = false;
@@ -141,11 +181,64 @@ export class PhotosTab {
         this.widget.visible_child_name = 'message';
     }
 
+    _choose(item) {
+        if (this._saving)
+            return;
+        if (!this._chosen.delete(item))
+            this._chosen.add(item);
+        this._showChosen(item);
+        this._updateBar();
+    }
+
+    _showChosen(item) {
+        if (!item.tile)
+            return;
+        const chosen = this._chosen.has(item);
+        item.tile.get_last_child().visible = chosen;
+        item.tile.child.opacity = chosen ? 0.6 : 1;
+    }
+
+    _clearChosen() {
+        const items = [...this._chosen];
+        this._chosen.clear();
+        items.forEach(item => this._showChosen(item));
+        this._updateBar();
+    }
+
+    _updateBar() {
+        const count = this._chosen.size;
+        this._select.label = this._select.active ? 'Cancel' : 'Select';
+        this._hint.label = this._select.active ? 'Click the photos you want' : 'Click a photo to save it';
+        this._saveChosen.visible = count > 0;
+        this._saveChosen.label = `Save ${count}`;
+    }
+
+    async _saveAll() {
+        const photos = [...this._chosen].map(item => item.photo);
+        const {serial} = this._phone;
+        this._saving = true;
+        this._select.sensitive = this._saveChosen.sensitive = false;
+        let saved = 0;
+        try {
+            for (const {path} of photos) {
+                this._saveChosen.label = `Saving ${saved + 1} of ${photos.length}…`;
+                await Adb.download(serial, path, picturesDir());
+                saved++;
+            }
+            this._toast(`Saved ${saved} ${saved === 1 ? 'photo' : 'photos'} in Pictures`, picturesDir());
+        } catch (error) {
+            logError(error);
+            this._toast(`Saved ${saved} of ${photos.length} photos. The phone stopped answering.`);
+        } finally {
+            this._saving = false;
+            this._select.sensitive = this._saveChosen.sensitive = true;
+            this._select.active = false;
+        }
+    }
+
     async _save(photo) {
         try {
-            const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ??
-                GLib.get_home_dir();
-            const path = await Adb.download(this._phone.serial, photo.path, dir);
+            const path = await Adb.download(this._phone.serial, photo.path, picturesDir());
             this._toast(`Saved ${GLib.path_get_basename(path)} in Pictures`, path);
         } catch (error) {
             logError(error);

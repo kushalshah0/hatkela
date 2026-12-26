@@ -17,9 +17,12 @@ case "$*" in
         printf "Row: %d thread_id=%d, address=98000%05d, date=%d000, type=%d, read=1, body=Message %d\n",
           i, i < 500 ? i % 22 : i % 30, i < 500 ? i % 22 : i % 30, 1700000000 - i, i % 3 ? 1 : 2, i}'; exit; }; d=$(date +%s)
     printf 'Row: 0 thread_id=4, address=+9779800000001, date=%s000, type=1, read=0, body=See you at five?\nBring the, date=12 notes\n' "$d"
-    printf 'Row: 1 thread_id=7, address=NTC_Offer, date=1700000000000, type=1, read=1, body=Recharge now\n'
+    printf 'Row: 1 thread_id=7, address=NTC_Offer, date=1700000000000, type=1, read=1, body=Your OTP is 482913. Recharge now\n'
     printf 'Row: 2 thread_id=4, address=9800000001, date=1690000000000, type=2, read=1, body=Row: 9 is mine\n';;
   *data/phones*) echo 'Row: 0 data1=980-000-0001, display_name=Asha, Home';;
+  *"media_session dispatch"*|*action.VIEW*|*" install "*bad.apk) echo "$*" >> "$PALMDECK_TEST_LOG.sent"
+    case "$*" in *bad.apk) echo 'Failure [INSTALL_FAILED_INVALID_APK: x]'; exit 1;; esac;;
+  *" install "*) echo "$*" >> "$PALMDECK_TEST_LOG.sent"; echo Success;;
   *SENDTO*) echo "$*" >> "$PALMDECK_TEST_LOG.reply";;
   *"content query"*) [ -e "$PALMDECK_TEST_LOG.many" ] && seq 60 -1 4 | sed "s|.*|Row: 0 _id=&, _data=/storage/emulated/0/DCIM/photo &.jpg|"
     for i in 3 2 1; do echo "Row: 0 _id=$i, _data=/storage/emulated/0/DCIM/photo $i.jpg"; done;;

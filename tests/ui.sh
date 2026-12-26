@@ -2,8 +2,10 @@
 # Tests the window on an off-screen display, with its own settings folder.
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-mkdir "$tmp/cache"
+mkdir "$tmp/cache" "$tmp/config" "$tmp/saved"
+for dir in PICTURES VIDEOS DOWNLOAD; do echo "XDG_${dir}_DIR=\"$tmp/saved\""; done > "$tmp/config/user-dirs.dirs"
 export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" PALMDECK_TEST_LOG="$tmp/log"
+export PALMDECK_WEBCAM=/dev/fake
 export PALMDECK_SCRCPY_DIR="$PWD/tests/fake" PALMDECK_SHOTS="${PALMDECK_SHOTS:-$tmp}"
 # After the exports: without a login session, its socket is in the cache folder.
 gtk4-broadwayd --address 127.0.0.1 --port 8097 :7 >/dev/null 2>&1 & server=$!

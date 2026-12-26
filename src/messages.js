@@ -4,11 +4,12 @@ import Pango from 'gi://Pango';
 
 import * as Adb from './adb.js';
 import {moreButton} from './more.js';
-import {conversations} from './parse.js';
+import {codeIn, conversations} from './parse.js';
 
 const READ = 500; // Reading fewer takes the phone just as long
 const CHATS = 20;
 const BUBBLES = 30;
+const CODE_HOURS = 24; // Older codes in the list are of no use
 
 function timeText(ms) {
     const time = GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000));
@@ -31,7 +32,8 @@ function clearFrom(list, position) {
 
 /** Text messages. Replies are written on the phone, in its own messages app. */
 export class MessagesTab {
-    constructor(onReply) {
+    constructor(onReply, toast) {
+        this._toast = toast;
         this._list = new Gtk.ListBox({
             selection_mode: Gtk.SelectionMode.NONE, css_classes: ['navigation-sidebar'],
         });
@@ -179,7 +181,19 @@ export class MessagesTab {
         }
     }
 
-    _row({name, unread, messages: [{time, text}]}) {
+    _codeButton(code) {
+        const button = new Gtk.Button({
+            label: `Copy ${code}`, css_classes: ['caption', 'copy-code'],
+            valign: Gtk.Align.CENTER, tooltip_text: 'Copy this code',
+        });
+        button.connect('clicked', () => {
+            button.get_clipboard().set(code);
+            this._toast(`Copied ${code}`);
+        });
+        return button;
+    }
+
+    _row({name, unread, messages: [{time, text, sent}]}) {
         const top = new Gtk.Box({spacing: 12});
         top.append(new Gtk.Label({
             label: name, xalign: 0, hexpand: true, ellipsize: Pango.EllipsizeMode.END,
@@ -192,10 +206,15 @@ export class MessagesTab {
             orientation: Gtk.Orientation.VERTICAL, spacing: 2, margin_top: 6, margin_bottom: 6,
         });
         row.append(top);
-        row.append(new Gtk.Label({
-            label: text.replace(/\s+/g, ' '), xalign: 0, ellipsize: Pango.EllipsizeMode.END,
-            css_classes: unread ? [] : ['dim-label'],
+        const bottom = new Gtk.Box({spacing: 12});
+        bottom.append(new Gtk.Label({
+            label: text.replace(/\s+/g, ' '), xalign: 0, hexpand: true,
+            ellipsize: Pango.EllipsizeMode.END, css_classes: unread ? [] : ['dim-label'],
         }));
+        const code = !sent && Date.now() - time < CODE_HOURS * 3600e3 && codeIn(text);
+        if (code)
+            bottom.append(this._codeButton(code));
+        row.append(bottom);
         return row;
     }
 
@@ -247,9 +266,14 @@ export class MessagesTab {
                 selectable: true, max_width_chars: 48, halign: align,
                 css_classes: sent ? ['bubble', 'sent'] : ['bubble'],
             }));
-            this._bubbles.append(new Gtk.Label({
-                label: timeText(time), halign: align, css_classes: ['caption', 'dim-label'],
+            const line = new Gtk.Box({spacing: 8, halign: align});
+            line.append(new Gtk.Label({
+                label: timeText(time), css_classes: ['caption', 'dim-label'],
             }));
+            const code = !sent && codeIn(text);
+            if (code)
+                line.append(this._codeButton(code));
+            this._bubbles.append(line);
         }
     }
 }

@@ -3,6 +3,7 @@
 case "$*" in
   *--list-apps*) echo "[server] INFO: List of apps:"
     for a in "* Camera com.sec.camera" "* Chrome com.android.chrome" "- Maps com.google.maps" "- Notes org.notes" "- WhatsApp com.whatsapp"; do echo " $a"; done;;
+  *--v4l2-sink=*) echo "$*" > "$PALMDECK_TEST_LOG.webcam"; trap 'exit 0' INT; while :; do sleep 0.1; done;;
   *--record=*) for a; do case "$a" in --record=*) file=${a#--record=};; esac; done
     echo "$*" > "$PALMDECK_TEST_LOG.record"; [ -e "$PALMDECK_TEST_LOG.norecord" ] && { echo "ERROR: Could not record"; exit 1; }
     trap 'echo video > "$file"; exit 0' INT; while :; do sleep 0.1; done;;

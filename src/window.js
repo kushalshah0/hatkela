@@ -12,11 +12,13 @@ import {APP_ID, APP_NAME, VERSION} from './config.js';
 import {FilesTab} from './files.js';
 import {MessagesTab} from './messages.js';
 import {moreButton} from './more.js';
-import {pairingAddress} from './parse.js';
+import {pairingAddress, webLink} from './parse.js';
 import {PhotosTab} from './photos.js';
-import {Recording, Windows} from './scrcpy.js';
+import {Recording, Webcam, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
+import {webcamDevice} from './webcam.js';
 
+Gio._promisify(Gtk.FileDialog.prototype, 'open', 'open_finish');
 Gio._promisify(Gtk.FileDialog.prototype, 'open_multiple', 'open_multiple_finish');
 
 const STATUS_SECONDS = 60;
@@ -30,9 +32,9 @@ const NARROW = 'max-width: 620px';
 
 const CSS = `
 .phone-frame {
-    border: 5px solid @window_fg_color;
+    border: 4px solid @window_fg_color;
     background-clip: padding-box;
-    border-radius: 20px;
+    border-radius: 14px;
     background: linear-gradient(#2b4a94, #101c48);
     color: white;
     padding: 0;
@@ -53,6 +55,11 @@ const CSS = `
 .app-star { min-width: 24px; min-height: 24px; padding: 0; margin: 2px; opacity: 0; }
 .app-tile:hover .app-star, .app-star:focus-visible, .favourite .app-star { opacity: 1; }
 .notification { padding: 6px 8px; }
+.copy-code { min-height: 22px; padding: 0 10px; border-radius: 99px; }
+.photo-check {
+    background: @accent_bg_color; color: @accent_fg_color;
+    border-radius: 99px; padding: 4px; margin: 6px;
+}
 .bubble { background: alpha(@window_fg_color, 0.08); border-radius: 14px; padding: 8px 12px; }
 .bubble.sent { background: @accent_bg_color; color: @accent_fg_color; }
 `;
@@ -91,6 +98,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 GLib.source_remove(this._connectTimer);
             this._tracker?.stop();
             this._recording?.stop();
+            this._webcam?.stop();
             return false;
         });
     }
@@ -112,7 +120,12 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const options = new Gio.Menu();
         options.append('Turn phone screen off while open', 'win.screen-off');
         menu.append_section(null, options);
+        const camera = new Gio.Menu();
+        camera.append('Front', 'win.camera::front');
+        camera.append('Back', 'win.camera::back');
+        menu.append_section('Webcam uses the camera on the', camera);
         const tools = new Gio.Menu();
+        tools.append('Install app file…', 'win.install');
         tools.append('Pair over Wi-Fi…', 'win.pair');
         tools.append('Refresh app list', 'win.refresh');
         tools.append(`About ${APP_NAME}`, 'win.about');
@@ -146,6 +159,14 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         view.add_top_bar(header);
         this._toasts = new Adw.ToastOverlay({child: view});
         this.content = this._toasts;
+
+        // The Files tab takes its own drops, into the open folder.
+        const drop = Gtk.DropTarget.new(Gdk.FileList.$gtype, Gdk.DragAction.COPY);
+        drop.connect('drop', (_drop, list) => {
+            this._dropped(list.get_files().map(file => file.get_path()).filter(Boolean));
+            return true;
+        });
+        this._toasts.add_controller(drop);
     }
 
     _buildPhonePage() {
@@ -160,9 +181,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const setNarrow = isNarrow => {
             this._panes.orientation = isNarrow
                 ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL;
-            for (const widget of [line, this._frame, this._volumeRow, this._storageRow])
+            for (const widget of [line, this._frame, this._mediaRow, this._volumeRow, this._storageRow])
                 widget.visible = !isNarrow;
-            panel.vscrollbar_policy = isNarrow ? Gtk.PolicyType.NEVER : Gtk.PolicyType.AUTOMATIC;
+            panel.max_content_height = isNarrow ? 240 : -1;
             panel.width_request = isNarrow ? -1 : 280;
             this._switcher.policy = isNarrow
                 ? Adw.ViewSwitcherPolicy.NARROW : Adw.ViewSwitcherPolicy.WIDE;
@@ -190,9 +211,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         });
 
         this._frame = new Gtk.Button({
-            child: new Gtk.Image({icon_name: 'media-playback-start-symbolic', pixel_size: 32}),
+            child: new Gtk.Image({icon_name: 'media-playback-start-symbolic', pixel_size: 24}),
             action_name: 'win.open-phone', tooltip_text: 'Share screen live',
-            halign: Gtk.Align.CENTER, width_request: 96, height_request: 184,
+            halign: Gtk.Align.CENTER, width_request: 58, height_request: 108,
             css_classes: ['phone-frame'],
         });
         this._name = new Gtk.Label({
@@ -211,18 +232,37 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             [Gtk.Button, 'Screenshot', 'camera-photo-symbolic', 'win.screenshot'],
             [Gtk.ToggleButton, 'Record', 'media-record-symbolic', 'win.record'],
             [Gtk.Button, 'Send files', 'document-send-symbolic', 'win.send'],
+            [Gtk.Button, 'Send link', 'insert-link-symbolic', 'win.link'],
+            [Gtk.ToggleButton, 'Webcam', 'camera-web-symbolic', 'win.webcam'],
             [Gtk.ToggleButton, 'Ring', 'alarm-symbolic', 'win.ring'],
             [Gtk.ToggleButton, 'Silent', 'notifications-disabled-symbolic', 'win.silent'],
-        ].forEach(([Button, label, icon, action], i) => {
+        ].forEach(([Button, label, icon, action], i, {length}) => {
             const child = new Adw.ButtonContent({label, icon_name: icon});
             if (action === 'win.record')
                 this._recordLabel = child;
-            // The fifth one is alone on its row, so it goes in the middle.
+            // One that is alone on its row goes in the middle.
+            const alone = i === length - 1 && i % 2 === 0;
             tools.attach(new Button({
                 child, action_name: action, css_classes: ['flat'],
-                halign: i === 4 ? Gtk.Align.CENTER : Gtk.Align.FILL,
-            }), i % 2, Math.floor(i / 2), i === 4 ? 2 : 1, 1);
+                halign: alone ? Gtk.Align.CENTER : Gtk.Align.FILL,
+            }), i % 2, Math.floor(i / 2), alone ? 2 : 1, 1);
         });
+
+        this._mediaRow = new Gtk.Box({spacing: 6, halign: Gtk.Align.CENTER});
+        for (const [key, icon, tooltip] of [
+            ['previous', 'media-skip-backward-symbolic', 'Previous'],
+            ['play-pause', 'media-playback-start-symbolic', 'Play or pause'],
+            ['next', 'media-skip-forward-symbolic', 'Next'],
+        ]) {
+            const button = new Gtk.Button({
+                icon_name: icon, tooltip_text: tooltip, css_classes: ['flat', 'circular'],
+            });
+            button.connect('clicked', () => Adb.pressMediaKey(this._phone.serial, key).catch(error => {
+                logError(error);
+                this._toast('The phone didn’t accept that');
+            }));
+            this._mediaRow.append(button);
+        }
 
         this._volume = new Gtk.Scale({
             adjustment: new Gtk.Adjustment({step_increment: 1, page_increment: 1}),
@@ -262,7 +302,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             margin_start: 18, margin_end: 18, margin_top: 6, margin_bottom: 12,
         });
         for (const child of [this._picker, this._frame, this._name, this._details,
-            openButton, tools, this._volumeRow, this._storageRow, this._notificationRow])
+            openButton, tools, this._mediaRow, this._volumeRow, this._storageRow, this._notificationRow])
             box.append(child);
         return new Gtk.ScrolledWindow({
             child: box, hscrollbar_policy: Gtk.PolicyType.NEVER, width_request: 280,
@@ -275,7 +315,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _buildTabs() {
         const toast = (title, path) => this._toast(title, path);
         this._apps = new AppsTab(app => this._open(app), toast);
-        this._messages = new MessagesTab(address => this._replyTo(address));
+        this._messages = new MessagesTab(address => this._replyTo(address), toast);
         this._photos = new PhotosTab(toast);
         this._files = new FilesTab(toast);
         this._tabs = new Adw.ViewStack({vexpand: true});
@@ -315,6 +355,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             add('open-phone', () => this._open()),
             add('screenshot', () => this._screenshot()),
             add('send', () => this._sendFiles()),
+            add('link', () => this._linkDialog()),
+            add('install', () => this._chooseApp()),
             add('refresh', () => this._apps.refresh()),
         ];
         add('pair', () => this._pairDialog());
@@ -335,14 +377,20 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._record.connect('activate', () => this._toggleRecording());
         this.add_action(this._record);
 
-        const quality = Gio.SimpleAction.new_stateful('quality',
-            new GLib.VariantType('s'), GLib.Variant.new_string(settings.quality));
-        quality.connect('activate', (action, value) => {
-            action.state = value;
-            settings.quality = value.unpack();
-            save();
-        });
-        this.add_action(quality);
+        this._webcamAction = Gio.SimpleAction.new_stateful('webcam', null, GLib.Variant.new_boolean(false));
+        this._webcamAction.connect('activate', () => this._toggleWebcam());
+        this.add_action(this._webcamAction);
+
+        for (const name of ['quality', 'camera']) {
+            const choice = Gio.SimpleAction.new_stateful(name,
+                new GLib.VariantType('s'), GLib.Variant.new_string(settings[name]));
+            choice.connect('activate', (action, value) => {
+                action.state = value;
+                settings[name] = value.unpack();
+                save();
+            });
+            this.add_action(choice);
+        }
 
         const screenOff = Gio.SimpleAction.new_stateful('screen-off', null,
             GLib.Variant.new_boolean(settings.screenOff));
@@ -694,19 +742,162 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._recordLabel.icon_name = on ? 'media-playback-stop-symbolic' : 'media-record-symbolic';
     }
 
-    async _sendFiles() {
+    async _toggleWebcam() {
+        if (this._webcam) {
+            this._webcam.stop();
+            return;
+        }
+        const phone = this._phone;
+        if (!phone || this._webcamAction.state.unpack())
+            return;
+        if (phone.sdk < 31) {
+            this._toast('The webcam needs Android 12 or newer');
+            return;
+        }
+        this._webcamAction.state = GLib.Variant.new_boolean(true);
+        try {
+            const device = await webcamDevice();
+            if (this._closed)
+                return;
+            this._webcam = new Webcam(phone, device, settings.camera);
+            this._toast(`Webcam on. Choose “${APP_NAME}” as the camera in your call.`);
+            await this._webcam.done;
+            this._toast('Webcam off');
+        } catch (error) {
+            logError(error);
+            this._toast(`Webcam stopped: ${error.message}`);
+        } finally {
+            this._webcam = null;
+            this._webcamAction.state = GLib.Variant.new_boolean(false);
+        }
+    }
+
+    _linkDialog() {
+        const entry = new Gtk.Entry({
+            placeholder_text: 'https://', input_purpose: Gtk.InputPurpose.URL, activates_default: true,
+        });
+        const dialog = new Adw.AlertDialog({
+            heading: 'Open a link on your phone', extra_child: entry,
+            default_response: 'open', close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('open', 'Open on phone');
+        dialog.set_response_appearance('open', Adw.ResponseAppearance.SUGGESTED);
+        const check = () => dialog.set_response_enabled('open', Boolean(webLink(entry.text)));
+        entry.connect('changed', check);
+        check();
+        // A link you just copied is most likely the one to send.
+        const clipboard = this.get_clipboard();
+        clipboard.read_text_async(null, (_clipboard, result) => {
+            try {
+                const link = webLink(clipboard.read_text_finish(result) ?? '');
+                if (link && !entry.text)
+                    entry.text = link;
+            } catch {
+                // Nothing copied, or not text.
+            }
+        });
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'open')
+                this._openLink(webLink(entry.text));
+        });
+        dialog.present(this);
+        entry.grab_focus();
+        return {dialog, entry};
+    }
+
+    async _openLink(link) {
+        try {
+            await Adb.wake(this._phone.serial);
+            await Adb.openLink(this._phone.serial, link);
+            this._toast('Opened on the phone');
+        } catch (error) {
+            logError(error);
+            this._toast('Couldn’t open the link on the phone');
+        }
+    }
+
+    async _chooseApp() {
+        const filter = new Gtk.FileFilter({name: 'Android apps (.apk)'});
+        filter.add_suffix('apk');
+        try {
+            const file = await new Gtk.FileDialog({
+                title: 'Install app file', default_filter: filter,
+            }).open(this, null);
+            this._installDialog([file.get_path()]);
+        } catch {
+            // Cancelled
+        }
+    }
+
+    /** Files dropped on the window: apps can be installed, others are sent. */
+    _dropped(paths) {
+        if (!this._phone || !paths.length)
+            return;
+        const isApp = path => path.toLowerCase().endsWith('.apk');
+        const apps = paths.filter(isApp);
+        const files = paths.filter(path => !isApp(path));
+        if (apps.length)
+            this._installDialog(apps);
+        if (files.length)
+            this._sendPaths(files);
+    }
+
+    _installDialog(paths) {
+        const names = paths.map(path => GLib.path_get_basename(path)).join('\n');
+        const dialog = new Adw.AlertDialog({
+            heading: `Install on ${this._phone.name}?`,
+            body: `${names}\n\nOnly install apps from someone you trust.`,
+            default_response: 'install', close_response: 'cancel',
+        });
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('install', 'Install');
+        dialog.set_response_appearance('install', Adw.ResponseAppearance.SUGGESTED);
+        dialog.connect('response', (_dialog, response) => {
+            if (response === 'install')
+                this._install(paths);
+        });
+        dialog.present(this);
+        return dialog;
+    }
+
+    async _install(paths) {
         const {serial} = this._phone;
+        let installed = 0;
+        for (const path of paths) {
+            const name = GLib.path_get_basename(path);
+            this._toast(`Installing ${name}…`);
+            try {
+                await Adb.installApp(serial, path);
+                this._toast(`Installed ${name}`);
+                installed++;
+            } catch (error) {
+                logError(error);
+                const reason = error.message.match(/INSTALL_\w+/)?.[0];
+                this._toast(`Couldn’t install ${name}${reason ? `: ${reason}` : ''}`);
+            }
+        }
+        if (installed && this._phone)
+            await this._apps.refresh();
+    }
+
+    async _sendFiles() {
         let files;
         try {
             files = await new Gtk.FileDialog({title: 'Send files'}).open_multiple(this, null);
         } catch {
             return; // Cancelled
         }
+        await this._sendPaths(Array.from({length: files.get_n_items()},
+            (_, i) => files.get_item(i).get_path()));
+    }
+
+    async _sendPaths(paths) {
+        const {serial} = this._phone;
         try {
-            for (let i = 0; i < files.get_n_items(); i++) {
-                const file = files.get_item(i);
-                this._toast(`Sending ${file.get_basename()}…`);
-                await Adb.sendFile(serial, file.get_path());
+            for (const path of paths) {
+                this._toast(`Sending ${GLib.path_get_basename(path)}…`);
+                await Adb.sendFile(serial, path);
             }
             this._toast('Sent to the phone’s Download folder');
         } catch (error) {

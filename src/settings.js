@@ -4,7 +4,7 @@ import {CONFIG_DIR} from './config.js';
 
 const path = `${CONFIG_DIR}/settings.json`;
 
-export const settings = {quality: 'balanced', screenOff: false, favourites: [], lastAddress: null};
+export const settings = {quality: 'balanced', screenOff: false, favourites: [], lastAddress: null, camera: 'front'};
 
 try {
     Object.assign(settings, JSON.parse(

@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {run} from './adb.js';
 import {ADB, CACHE_DIR, SCRCPY} from './config.js';
-import {parseApps, recordArgs, scrcpyArgs} from './parse.js';
+import {parseApps, recordArgs, scrcpyArgs, webcamArgs} from './parse.js';
 
 const MAX_APP_WINDOWS = 2;
 
@@ -44,23 +44,35 @@ function start(args) {
     return {process, done};
 }
 
-/** Records the phone's screen and sound into a video in the Videos folder. */
-export class Recording {
-    constructor(phone, quality) {
-        const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) ??
-            GLib.get_home_dir();
-        const time = GLib.DateTime.new_now_local().format('%Y-%m-%d %H-%M-%S');
-        this.path = `${dir}/Phone ${time}.mp4`;
-        const {process, done} = start(recordArgs({
-            serial: phone.serial, sdk: phone.sdk, quality, path: this.path,
-        }));
+/** A scrcpy without a window that runs until it is stopped. */
+class Background {
+    constructor(args) {
+        const {process, done} = start(args);
         this._process = process;
         this.done = done;
     }
 
-    /** Lets scrcpy finish the file; `done` settles once it is complete. */
+    /** Lets scrcpy finish properly; `done` settles once it has. */
     stop() {
         this._process.send_signal(2); // SIGINT
+    }
+}
+
+export class Webcam extends Background {
+    constructor(phone, device, camera) {
+        super(webcamArgs({serial: phone.serial, device, camera}));
+    }
+}
+
+/** Records the phone's screen and sound into a video in the Videos folder. */
+export class Recording extends Background {
+    constructor(phone, quality) {
+        const dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) ??
+            GLib.get_home_dir();
+        const time = GLib.DateTime.new_now_local().format('%Y-%m-%d %H-%M-%S');
+        const path = `${dir}/Phone ${time}.mp4`;
+        super(recordArgs({serial: phone.serial, sdk: phone.sdk, quality, path}));
+        this.path = path;
     }
 }
 

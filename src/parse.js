@@ -243,3 +243,40 @@ export function recordArgs({serial, sdk, quality, path}) {
         args.push('--audio-dup');
     return args;
 }
+
+/** The phone's camera, sent to a virtual camera on this computer. */
+export function webcamArgs({serial, device, camera}) {
+    return [
+        `--serial=${serial}`,
+        '--no-window',
+        '--no-playback',
+        '--no-audio',
+        '--video-source=camera',
+        `--camera-facing=${camera}`,
+        '--camera-ar=16:9',
+        '--max-size=1280',
+        '--video-codec=h264',
+        `--v4l2-sink=${device}`,
+    ];
+}
+
+/** A web address from what was typed, or null. */
+export function webLink(text) {
+    const link = text.trim();
+    if (/^https?:\/\/[^\s/]+\S*$/i.test(link))
+        return link;
+    return /^[\w-]+(\.[\w-]+)+([:/?#]\S*)?$/.test(link) ? `https://${link}` : null;
+}
+
+/** The login code in a message, or null: the number closest to a word like "code". */
+export function codeIn(text) {
+    const words = [...text.matchAll(/\b(otp|code|passcode|pin|password|verification|verify)\b|कोड|ओटीपी/gi)]
+        .map(match => match.index);
+    if (!words.length)
+        return null;
+    // Not part of a longer number, a date, an amount or a phone number.
+    const numbers = [...text.matchAll(/(?<![\d+*#/.,:])(?<!\d-)(?<!(?:rs|npr|inr|usd|\$|₹|रु)\.?\s*)(\d{3}[ -]\d{3}|\d{4,8})(?![\d*#]|[/.,:-]\d)/gi)];
+    const distance = ({index}) => Math.min(...words.map(word => Math.abs(word - index)));
+    const best = numbers.sort((a, b) => distance(a) - distance(b))[0];
+    return best ? best[1].replace(/\D/g, '') : null;
+}

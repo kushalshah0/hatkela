@@ -76,6 +76,14 @@ const app = P.scrcpyArgs({serial: 'S', title: 'P', quality: 'x', screenOff: true
 check('app window', [app.includes('--start-app=a.b'), app.includes('--turn-screen-off'), app.includes('--no-audio')], [true, false, true]);
 const record = sdk => P.recordArgs({serial: 'S', sdk, quality: 'sharp', path: '/v/a b.mp4'});
 check('recording', [record(33).includes('--record=/v/a b.mp4'), record(33).includes('--max-size=1600'), record(33).includes('--audio-dup'), record(32).includes('--audio-dup')], [true, true, true, false]);
+check('webcam', P.webcamArgs({serial: 'S', device: '/dev/video9', camera: 'back'})
+    .filter(arg => /facing|sink|audio/.test(arg)), ['--no-audio', '--camera-facing=back', '--v4l2-sink=/dev/video9']);
+check('links', ['https://a.np/x?y=1', ' example.com/a ', 'hello', 'two words.com', 'file:///etc/x', 'javascript:x', ''].map(P.webLink),
+    ['https://a.np/x?y=1', 'https://example.com/a', null, null, null, null, null]);
+check('login codes', ['Your OTP is 482913.', '1234 is your verification code', 'G-551204 is your Google code',
+    'Use code 123 456 to log in', 'Your code: 5512. Paid Rs. 45000 on 2026/12/26', 'OTP for Rs 2500 is 908172, valid till 2026-12-26',
+    'Call 9800000001 for the code', 'Balance is 4500', 'Dial *1234# for the code', 'तपाईंको कोड 7788 हो'].map(P.codeIn),
+['482913', '1234', '551204', '123456', '5512', '908172', null, null, null, '7788']);
 
 print(failed ? `${failed} failed` : 'All parse tests passed');
 imports.system.exit(failed ? 1 : 0);

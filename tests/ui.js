@@ -100,6 +100,41 @@ async function test() {
     win._record.activate(null);
     check('says why it can’t record', await until(() => toasts.at(-1) === 'Couldn’t record: Could not record') &&
         !win._record.state.unpack(), toasts.at(-1));
+    const text = name => {
+        try {
+            return new TextDecoder().decode(GLib.file_get_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.${name}`)[1]);
+        } catch {
+            return '';
+        }
+    };
+    win._webcamAction.activate(null);
+    check('webcam', await until(() => text('webcam').includes('--camera-facing=front')) &&
+        text('webcam').includes('--v4l2-sink=/dev/fake') && win._webcamAction.state.unpack(), text('webcam'));
+    await wait(200);
+    win._webcamAction.activate(null);
+    check('webcam off', await until(() => !win._webcamAction.state.unpack()) && toasts.at(-1) === 'Webcam off', toasts.at(-1));
+    win._mediaRow.get_last_child().emit('clicked');
+    check('next song', await until(() => text('sent').includes('media_session dispatch next')), text('sent'));
+    const link = win._linkDialog();
+    check('needs a link', !link.dialog.get_response_enabled('open'));
+    link.entry.text = "example.com/it's";
+    await wait(500);
+    await shoot(win, 'link');
+    link.dialog.emit('response', 'open');
+    link.dialog.force_close();
+    check('sends a link, quoted', await until(() => text('sent').includes("-d 'https://example.com/it'\\''s'")), text('sent'));
+    const install = win._installDialog(['/tmp/my app.apk']);
+    await wait(500);
+    await shoot(win, 'install');
+    install.force_close();
+    check('asks before installing', !text('sent').includes('install'));
+    win._dropped(['/tmp/notes.txt']);
+    check('sends other dropped files', await until(() => text('push').includes('/tmp/notes.txt /sdcard/Download/')), text('push'));
+    GLib.unlink(`${GLib.getenv('PALMDECK_TEST_LOG')}.push`);
+    await win._install(['/tmp/my app.apk', '/tmp/bad.apk']);
+    check('installs, and says why not', toasts.includes('Installed my app.apk') &&
+        toasts.at(-1) === 'Couldn’t install bad.apk: INSTALL_FAILED_INVALID_APK', toasts.at(-1));
+
     win._silent.activate(null);
     await wait(300);
     check('undoes a refused switch', !win._silent.state.unpack() &&
@@ -176,6 +211,14 @@ async function test() {
         new TextDecoder().decode(GLib.file_get_contents(reply)[1]).includes("'smsto:%2B9779800000001'"));
     check('and opens the phone screen', await until(() => log().filter(Boolean).length === 1), log());
     messages.open('7');
+    const copy = messages._bubbles.get_last_child().get_last_child();
+    check('finds a login code', copy.label === 'Copy 482913', copy.label);
+    await wait(500);
+    await shoot(win, 'code');
+    copy.emit('clicked');
+    const copied = await new Promise(resolve => win.get_clipboard().read_text_async(null, (board, result) =>
+        resolve(board.read_text_finish(result))));
+    check('copies it', copied === '482913' && toasts.at(-1) === 'Copied 482913', copied);
     check('no reply to a company name', !messages._reply.visible);
     win._windows._open.clear();
     GLib.unlink(GLib.getenv('PALMDECK_TEST_LOG'));
@@ -183,6 +226,16 @@ async function test() {
     check('photos, with one preview made separately', await until(() => photos._model.n_items === 3));
     await wait(300);
     await shoot(win, 'photos');
+    photos._select.active = true;
+    photos._choose(photos._model.get_item(0));
+    photos._choose(photos._model.get_item(1));
+    photos._choose(photos._model.get_item(2));
+    photos._choose(photos._model.get_item(2));
+    check('selects photos', photos._saveChosen.label === 'Save 2', photos._saveChosen.label);
+    await wait(500);
+    await shoot(win, 'select');
+    await photos._saveAll();
+    check('saves them together', toasts.at(-1) === 'Saved 2 photos in Pictures' && !photos._select.active, toasts.at(-1));
     const many = `${GLib.getenv('PALMDECK_TEST_LOG')}.many`;
     GLib.file_set_contents(many, '');
     await photos.load(win._phone);
