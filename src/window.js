@@ -617,8 +617,14 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     /** Phones get a new address now and then. */
     _found(service, address, port) {
         const id = Object.keys(settings.phones).find(key => settings.phones[key].service === service);
-        if (!id || this._closed)
+        if (this._closed)
             return;
+        if (!id) {
+            this._isNear = true; // The app is there, but has no key for us yet
+            if (!this._phone)
+                this._showNoPhone(this._devices);
+            return;
+        }
         Object.assign(settings.phones[id], {address, port});
         save();
         this._links.get(id)?.poke();
@@ -733,9 +739,12 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         if (waiting) {
             this._setStatus('dialog-password-symbolic', 'Check your phone',
                 'Unlock it and tap “Allow” on the debugging question.');
+        } else if (this._isNear && !Object.keys(settings.phones).length) {
+            this._setStatus('phone-symbolic', 'Your phone is here',
+                `It only needs to connect once more. Open ${APP_NAME} on the phone and tap “Connect again”, or turn on Wireless debugging in Developer options. The rest goes by itself.`);
         } else if (Object.keys(settings.phones).length) {
             this._setStatus('phone-symbolic', `Looking for ${Object.values(settings.phones)[0].name}…`,
-                'It connects by itself on the same Wi-Fi, or with a cable.');
+                `It connects by itself on the same Wi-Fi, or with a cable. If it doesn’t, open ${APP_NAME} on the phone and tap “Connect again”.`);
         } else {
             this._setStatus('phone-symbolic', 'No phone connected',
                 'On your phone, open Settings → Developer options and turn on USB debugging, then plug it in. Or pair it over Wi-Fi.');

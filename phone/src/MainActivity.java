@@ -9,6 +9,7 @@ import android.os.SystemClock;
 import android.view.View;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final int ASK_MS = 4000;
@@ -26,6 +27,14 @@ public final class MainActivity extends Activity {
                 App.settings(this).edit().putBoolean("debugging", on).apply());
         findViewById(R.id.debugging_row).setOnClickListener(view -> debugging.toggle());
         findViewById(R.id.remote).setOnClickListener(view -> startActivity(new Intent(this, RemoteActivity.class)));
+        findViewById(R.id.connect).setOnClickListener(view -> {
+            try {
+                Debugging.letIn(this);
+                Toast.makeText(this, "Now open PalmDeck on your computer", Toast.LENGTH_LONG).show();
+            } catch (IllegalStateException e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
         findViewById(R.id.copy).setOnClickListener(view -> startActivity(new Intent(this, CopyActivity.class)));
         findViewById(R.id.choose).setOnClickListener(view -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -73,6 +82,8 @@ public final class MainActivity extends Activity {
         text.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
         findViewById(R.id.dot).getBackground().mutate().setTint(getColor(connected ? R.color.good : R.color.dim));
 
+        findViewById(R.id.connect).setVisibility(!connected && now - opened >= ASK_MS && Debugging.allowed(this)
+                ? View.VISIBLE : View.GONE);
         handler.postDelayed(ask, 1000);
     }
 }

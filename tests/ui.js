@@ -113,6 +113,10 @@ async function test() {
         return setClipboard.call(this, value);
     };
     check('starts with no phone', win._stack.visible_child_name === 'status');
+    win._found('PalmDeck y', '127.0.0.1', 1);
+    check('says when a phone only needs its key', win._statusTitle.label === 'Your phone is here');
+    win._isNear = false;
+    win._showNoPhone([]);
     await wait(200);
     await shoot(win, 'no-phone');
     check('retries a refused connection and loads apps', await until(() => win._apps.model.n_items === 5), names(win));

@@ -57,6 +57,13 @@ final class Debugging {
         set(context, true);
     }
 
+    /** For a computer that lost its key to the link: it gets a new one over adb. */
+    static void letIn(Context context) {
+        turn(context, true);
+        if (!Server.connected())
+            forgetLater(context);
+    }
+
     static void keep() {
         handler.removeCallbacksAndMessages(null);
     }
