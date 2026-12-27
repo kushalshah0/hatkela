@@ -12,7 +12,9 @@ import {AppsTab} from './apps.js';
 import {ClipboardSync} from './clipboard.js';
 import {editCommands} from './commands.js';
 import {APP_ID, APP_NAME, VERSION} from './config.js';
+import {Debugging, serialOf} from './debugging.js';
 import {FilesTab} from './files.js';
+import {findPhones, PhoneLink} from './link.js';
 import {MessagesTab} from './messages.js';
 import {moreButton} from './more.js';
 import {pairingAddress, webLink} from './parse.js';
@@ -82,11 +84,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._windows = new Windows();
 
         this._alerts = new Alerts(application, {
-            serial: () => this._phone.serial,
+            phone: () => this._phone,
             readNotifications: () => this._updateNotifications(),
             readStatus: () => this._updateStatus(),
             isWatched: () => this.visible && this.is_active && !this._narrow, // The list is in sight
-            app: id => ({name: this._apps.nameOf(id) ?? id, icon: this._apps.iconOf(id)}),
+            app: (id, label) => ({name: this._apps.nameOf(id) ?? label ?? id, icon: this._apps.iconOf(id)}),
             openApp: id => {
                 this.present();
                 this._open({id, name: this._apps.nameOf(id) ?? id});
@@ -94,11 +96,27 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         });
         this._remote = new Remote(application, text => this._tell(text));
         this._phoneApp = new PhoneApp({
+            onPaired: id => this._link(id),
             onFiles: paths => this._shared(paths),
             onText: text => this._sharedText(text),
-            onRemote: phone => settings.remote && this._remote.open(phone),
+            onCopy: text => {
+                this._clipboardSync.copy(text);
+                this._tell('Copied from your phone');
+            },
             onProblem: text => this._tell(text),
         });
+        this._links = new Map();
+        this._linked = new Map();
+        this._forwards = {};
+        this._adbPhones = [];
+        this._devices = [];
+        this._debugging = new Debugging({
+            link: id => this._links.get(id),
+            find: id => this._adbPhones.find(phone => phone.id === id)?.serial,
+            look: () => this._connect(true),
+            onTurning: () => this._toast('Connecting to your phone…'),
+        });
+        Adb.useDebugging(this._debugging);
         const openFile = new Gio.SimpleAction({name: 'open-file', parameter_type: new GLib.VariantType('s')});
         openFile.connect('activate', (_action, path) => new Gtk.FileLauncher({
             file: Gio.File.new_for_path(path.unpack()),
@@ -122,6 +140,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             }
             return GLib.SOURCE_CONTINUE;
         });
+        this.connect('notify::is-active', () => {
+            if (this.is_active && this._tabWaits)
+                this._loadTab();
+        });
         this.connect('map', () => {
             this._updateStatus();
             this._updateNotifications();
@@ -135,8 +157,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             }
             this._closed = true;
             this._alerts.watch(null);
-            this._phoneApp.watch(null);
             this._remote.close();
+            this._links.forEach(link => link.stop());
+            this._debugging.stop();
             this._clipboardSync.watch(null);
             GLib.source_remove(this._notificationTimer);
             GLib.source_remove(this._statusTimer);
@@ -310,7 +333,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             const button = new Gtk.Button({
                 icon_name: icon, tooltip_text: tooltip, css_classes: ['flat', 'circular'],
             });
-            button.connect('clicked', () => Adb.pressMediaKey(this._phone.serial, key).catch(error => {
+            button.connect('clicked', () => this._phone.direct.pressMediaKey(key).catch(error => {
                 logError(error);
                 this._toast('The phone didn’t accept that');
             }));
@@ -393,7 +416,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const tab = {
             apps: this._apps, messages: this._messages, photos: this._photos, files: this._files,
         }[this._tabs.visible_child_name];
-        if (tab && this._phone)
+        // Looking at a tab may turn debugging on, a phone that comes back may not.
+        this._tabWaits = Boolean(tab && this._phone) && tab !== this._apps && !this._phone.isReady() && !this.is_active;
+        if (tab && this._phone && !this._tabWaits)
             tab.load(this._phone).then(() => this._showNotifications()).catch(logError); // Now with app names
     }
 
@@ -429,8 +454,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             this._phoneActions.push(action);
             return action;
         };
-        this._ring = addSwitch('ring', Adb.setRinging);
-        this._silent = addSwitch('silent', Adb.setSilent);
+        this._ring = addSwitch('ring', (phone, on) => phone.setRinging(on));
+        this._silent = addSwitch('silent', (phone, on) => phone.setSilent(on));
 
         // Not one of the phone actions: it must still stop if the phone leaves.
         this._record = Gio.SimpleAction.new_stateful('record', null, GLib.Variant.new_boolean(false));
@@ -510,6 +535,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                 error => this._showProblem(error));
             // Not right away: adb is making its own first attempt, and the phone
             // refuses one of two connections made at the same time.
+            Object.keys(settings.phones).forEach(id => this._link(id));
+            findPhones((service, address, port) => this._found(service, address, port));
+            Gio.NetworkMonitor.get_default().connect('network-changed', () =>
+                this._links.forEach(link => link.poke()));
             this._connectTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, RECONNECT_SECONDS, () => {
                 this._reconnects = (this._reconnects ?? 0) + 1;
                 if (this.visible || this._reconnects % HIDDEN_RECONNECT === 0)
@@ -521,16 +550,74 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         }
     }
 
+    /** Keeps an encrypted link with the app on this phone. */
+    _link(id) {
+        this._links.get(id)?.stop();
+        const link = new PhoneLink(id, {
+            onState: () => this._onLink(id, link),
+            onEvent: event => {
+                if (event === 'outbox')
+                    this._phoneApp.fetch(link);
+                else if (event === 'notification' && !settings.alerts)
+                    this._updateNotifications();
+            },
+            onLine: line => this._remote.onLine(link, line),
+            forward: async port => {
+                if (!this._adbPhones.some(phone => phone.serial === id))
+                    return null; // Not on a cable
+                this._forwards[id] ??= await Adb.forward(id, port);
+                return this._forwards[id];
+            },
+        });
+        this._links.set(id, link);
+    }
+
+    _onLink(id, link) {
+        if (link !== this._links.get(id) || this._closed)
+            return;
+        if (link.state === 'up') {
+            const {name, sdk, address} = link.hello;
+            Object.assign(settings.phones[id], {name, sdk, ...address && {address}});
+            save();
+            this._phoneApp.forget(id);
+            this._debugging.watch(id);
+            const isBack = this._linked.get(id)?.link === link;
+            const phone = isBack ? this._linked.get(id) : {
+                id, name, sdk, serial: serialOf(id), direct: link, link,
+                isReady: () => this._adbPhones.some(other => other.id === id),
+            };
+            this._linked.set(id, phone);
+            if (isBack && phone === this._phone) {
+                this._updateStatus();
+                this._updateNotifications(); // Some may have come in between
+            }
+            this._phoneApp.fetch(link); // What was shared while this computer was away
+            this._phoneApp.update(phone);
+        }
+        this._choosePhone();
+    }
+
+    /** Phones get a new address now and then. */
+    _found(service, address, port) {
+        const id = Object.keys(settings.phones).find(key => settings.phones[key].service === service);
+        if (!id || this._closed)
+            return;
+        Object.assign(settings.phones[id], {address, port});
+        save();
+        this._links.get(id)?.poke();
+    }
+
     /** Looks for the paired phone on Wi-Fi, unless a phone is connected. */
-    async _connect() {
-        if (this._phone || this._connecting)
+    async _connect(isNeeded = false) {
+        if (this._phone && !isNeeded || this._connecting)
             return;
         this._connecting = true;
         try {
             // A phone that is there but didn't answer only needs asking again.
-            if (this._devices?.some(device => device.state === 'device')) {
+            if (this._devices.some(device => device.state === 'device')) {
                 await this._onDevices(this._devices);
-                return;
+                if (!isNeeded)
+                    return;
             }
             // Discovery can miss a phone, so also try where it was last time.
             const found = (await Adb.findWireless()).map(phone => phone.address);
@@ -561,7 +648,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _showProblem(error) {
         this._setStatus('dialog-warning-symbolic', 'adb isn’t running',
             `${error.message}. Run scripts/get-scrcpy.sh if it is missing, then reopen ${APP_NAME}.`);
-        this._selectPhone(null);
+        this._devices = this._adbPhones = [];
+        this._selectPhone([...this._linked.values()].find(({link}) => link.state === 'up') ?? null); // Works without adb
     }
 
     async _onDevices(devices) {
@@ -580,7 +668,35 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             if (value && (!phones.has(value.id) || value.serial === value.id))
                 phones.set(value.id, value);
         }
-        this._phones = [...phones.values()];
+        const before = this._adbPhones;
+        this._adbPhones = [...phones.values()].map(phone =>
+            ({...phone, direct: Adb.phoneOverAdb(phone.serial), isReady: () => true}));
+        for (const id of Object.keys(this._forwards)) {
+            if (!this._adbPhones.some(phone => phone.serial === id))
+                delete this._forwards[id];
+        }
+        for (const phone of this._adbPhones) {
+            if (!before.some(({id}) => id === phone.id))
+                this._links.get(phone.id)?.poke();
+        }
+        this._choosePhone();
+        // Recent apps are only read when it costs nothing.
+        if (this._phone?.link && this._phone.isReady() && !before.some(({id}) => id === this._phone.id) &&
+            this._tabs.visible_child_name === 'apps')
+            this._loadTab();
+    }
+
+    /** Brings together the phones that are linked and those that only adb sees. */
+    _choosePhone() {
+        const phones = [...this._linked.values()].filter(({link}) => link.state === 'up');
+        for (const phone of this._adbPhones) {
+            const link = this._links.get(phone.id);
+            if (link?.state === 'up' || link?.state === 'trying')
+                continue;
+            phones.push(phone);
+            this._phoneApp.check(phone);
+        }
+        this._phones = phones;
         const current = this._phones.find(phone => phone.id === this._phone?.id) ??
             this._phones[0] ?? null;
 
@@ -591,7 +707,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._updatingPicker = false;
 
         if (!current)
-            this._showNoPhone(devices);
+            this._showNoPhone(this._devices);
         this._selectPhone(current);
     }
 
@@ -600,6 +716,9 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         if (waiting) {
             this._setStatus('dialog-password-symbolic', 'Check your phone',
                 'Unlock it and tap “Allow” on the debugging question.');
+        } else if (Object.keys(settings.phones).length) {
+            this._setStatus('phone-symbolic', `Looking for ${Object.values(settings.phones)[0].name}…`,
+                'It connects by itself on the same Wi-Fi, or with a cable.');
         } else {
             this._setStatus('phone-symbolic', 'No phone connected',
                 'On your phone, open Settings → Developer options and turn on USB debugging, then plug it in. Or pair it over Wi-Fi.');
@@ -610,18 +729,19 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _selectPhone(phone) {
         const changed = phone?.id !== this._phone?.id;
         const serialChanged = phone?.serial !== this._phone?.serial;
+        if (phone && phone === this._phone)
+            return;
         this._phone = phone;
         for (const action of this._phoneActions)
             action.enabled = Boolean(phone);
         this._stack.visible_child_name = phone ? 'phone' : 'status';
         this._alerts.watch(settings.alerts ? phone : null);
-        this._phoneApp.watch(phone);
         this._clipboardSync.watch(settings.clipboard ? phone : null);
         if (!phone)
             return;
 
         this._name.label = phone.name;
-        this._connection = phone.serial === phone.id ? 'USB' : 'Wi-Fi';
+        this._connection = phone.link?.isCable || phone.serial === phone.id ? 'USB' : 'Wi-Fi';
         if (changed) {
             this._status = null;
             this._notifications = [];
@@ -632,7 +752,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._showStatus();
         this._updateStatus();
         this._updateNotifications();
-        if (this._connection === 'Wi-Fi')
+        if (!phone.link && this._connection === 'Wi-Fi')
             this._rememberAddress(phone).catch(logError);
         if (changed || serialChanged)
             this._loadTab();
@@ -643,7 +763,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         if (!phone)
             return;
         try {
-            const status = await Adb.getStatus(phone.serial);
+            const status = await phone.direct.getStatus();
             if (phone !== this._phone)
                 return;
             this._status = status;
@@ -680,7 +800,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         if (!phone || (this._narrow && !settings.alerts))
             return;
         try {
-            const notifications = await Adb.getNotifications(phone.serial);
+            const notifications = await phone.direct.getNotifications();
             if (phone !== this._phone)
                 return;
             this._alerts.notifications(notifications);
@@ -698,8 +818,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         for (let child; (child = this._notificationList.get_first_child());)
             this._notificationList.remove(child);
         const shown = this._allNotifications ? this._notifications : this._notifications.slice(0, NOTIFICATIONS);
-        for (const {app, title, text, buttons} of shown) {
-            const name = this._apps.nameOf(app) ?? app;
+        for (const {app, name: label, title, text, buttons} of shown) {
+            const name = this._apps.nameOf(app) ?? label ?? app;
             const lines = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
             for (const [label, css] of [[name, ['caption', 'dim-label']], [title, ['heading']], [text, []]]) {
                 if (label) {
@@ -741,12 +861,12 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this._newVolume = Math.min(level, this._volume.adjustment.upper);
         if (sending)
             return;
-        const {serial} = this._phone;
+        const {direct} = this._phone;
         try {
             let sent;
             while (sent !== this._newVolume) {
                 sent = this._newVolume;
-                await Adb.setVolume(serial, sent);
+                await direct.setVolume(sent);
             }
         } catch (error) {
             logError(error);
@@ -764,9 +884,10 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             return;
         }
         try {
-            await this._windows.open(this._phone, {
+            const phone = this._phone;
+            await Adb.onPhone(phone.serial, serial => this._windows.open({...phone, serial}, {
                 app, quality: settings.quality, screenOff: settings.screenOff,
-            });
+            }));
         } catch (error) {
             this._toast(error.message);
         }
@@ -788,7 +909,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         const on = !action.state.unpack();
         action.state = GLib.Variant.new_boolean(on);
         try {
-            await apply(this._phone.serial, on);
+            await apply(this._phone.direct, on);
             if (action === this._silent && this._status)
                 this._status.silent = on;
         } catch (error) {
@@ -823,11 +944,13 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
             await Adb.wake(phone.serial); // A dark screen records nothing
             if (this._closed)
                 return;
-            this._recording = new Recording(phone, settings.quality);
-            ({path} = this._recording);
-            const recording = this._recording;
-            this._timeRecording(recording);
-            await recording.done;
+            let recording;
+            await Adb.onPhone(phone.serial, serial => {
+                recording = this._recording = new Recording({...phone, serial}, settings.quality);
+                ({path} = recording);
+                this._timeRecording(recording);
+                return recording.done;
+            });
             if (recording.started)
                 this._toast(`Saved ${GLib.path_get_basename(path)} in Videos`, path);
             else
@@ -902,11 +1025,13 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
                     logError(error); // The camera still works
                 }
             }
-            this._webcam = new Webcam(phone, device, settings.camera, microphone);
-            this._toast(microphone
-                ? `Webcam on. In your call, choose “${APP_NAME}” as the camera and “${APP_NAME} microphone” as the microphone.`
-                : `Webcam on. Choose “${APP_NAME}” as the camera in your call.`);
-            await this._webcam.done;
+            await Adb.onPhone(phone.serial, serial => {
+                this._webcam = new Webcam({...phone, serial}, device, settings.camera, microphone);
+                this._toast(microphone
+                    ? `Webcam on. In your call, choose “${APP_NAME}” as the camera and “${APP_NAME} microphone” as the microphone.`
+                    : `Webcam on. Choose “${APP_NAME}” as the camera in your call.`);
+                return this._webcam.done;
+            });
             this._toast('Webcam off');
         } catch (error) {
             logError(error);
@@ -1020,7 +1145,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     _phoneAppDialog() {
         const dialog = new Adw.AlertDialog({
             heading: `Add ${APP_NAME} to ${this._phone.name}?`,
-            body: `A small app that sends files, links and text here from the phone’s Share menu, controls this computer, and reconnects by itself after a restart.\n\nIt is optional and only talks to this computer. You can remove it like any other app.`,
+            body: `A small app that connects the phone to this computer over an encrypted link. Wireless debugging is then only on while you use the screen or files.\n\nIt also sends files, links and text from the Share menu, and controls this computer. It is optional and only talks to this computer. You can remove it like any other app.`,
             default_response: 'add', close_response: 'cancel',
         });
         dialog.add_response('cancel', 'Cancel');
@@ -1037,7 +1162,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     async _addPhoneApp() {
         this._toast('Adding the phone app…');
         try {
-            await this._phoneApp.add();
+            await this._phoneApp.add(this._phone);
             this._toast('The phone app is ready');
         } catch (error) {
             logError(error);
@@ -1115,11 +1240,11 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
     }
 
     async _sendPaths(paths) {
-        const {serial} = this._phone;
+        const {direct, serial} = this._phone;
         try {
             for (const path of paths) {
                 this._toast(`Sending ${GLib.path_get_basename(path)}…`);
-                await Adb.sendFile(serial, path);
+                await (GLib.file_test(path, GLib.FileTest.IS_DIR) ? Adb.sendFile(serial, path) : direct.sendFile(path));
             }
             this._toast('Sent to the phone’s Download folder');
         } catch (error) {

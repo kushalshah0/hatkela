@@ -155,8 +155,8 @@ export class AppsTab {
             else
                 await this.refresh();
         }
-        if (phone !== this._phone || !this.apps.length)
-            return;
+        if (phone !== this._phone || !this.apps.length || !phone.isReady())
+            return; // Not worth turning debugging on for
         await Promise.all([this._loadIcons(), this._loadRecent()]);
     }
 

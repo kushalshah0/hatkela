@@ -25,7 +25,6 @@ import java.util.Set;
 /** Sends what another app shares, and shows how it goes. */
 public final class ShareActivity extends Activity {
     private static final int ANSWER_MS = 8000; // Then it waits in the outbox
-    private static final int CALL_MS = 3000;
     private volatile boolean closed;
 
     @Override
@@ -79,37 +78,37 @@ public final class ShareActivity extends Activity {
         CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         List<Long> ids = new ArrayList<>();
         int failed = 0;
+        String problem = "";
         String name = "";
         for (Uri uri : files) {
             name = name(uri);
             show("Sending…", files.size() == 1 ? name : (ids.size() + 1) + " of " + files.size() + " · " + name, true);
             try (InputStream in = open(uri)) {
-                ids.add(Outbox.add(this, false, name, in));
-                Outbox.callComputer();
+                ids.add(Outbox.add(this, Outbox.FILE, name, in));
             } catch (IOException | RuntimeException e) {
                 failed++;
+                problem = String.valueOf(e.getMessage());
             }
         }
         if (files.isEmpty() && text != null) {
             name = text.toString();
             show("Sending…", name, true);
             try {
-                ids.add(Outbox.add(this, true, null,
+                ids.add(Outbox.add(this, Outbox.TEXT, null,
                         new ByteArrayInputStream(name.getBytes(StandardCharsets.UTF_8))));
-                Outbox.callComputer();
             } catch (IOException e) {
                 failed++;
+                problem = String.valueOf(e.getMessage());
             }
         }
         if (ids.isEmpty()) {
-            end("Couldn’t send this", failed > 0 ? "The app didn’t share the file, or the phone is full." : "There is nothing to send.");
+            end("Couldn’t send this", failed > 0 ? problem : "There is nothing to send.");
             return;
         }
 
         // Each item leaves the outbox once the computer has it.
-        String computer = Bridge.settings(this).getString("computer", "your computer");
+        String computer = App.computer(this);
         long heard = System.currentTimeMillis();
-        long called = heard;
         int left = ids.size();
         while (left > 0 && !closed) {
             sleep(150);
@@ -119,12 +118,8 @@ public final class ShareActivity extends Activity {
                     now++;
             if (now < left)
                 heard = System.currentTimeMillis();
-            if (System.currentTimeMillis() - called > CALL_MS) {
-                called = System.currentTimeMillis();
-                Outbox.callComputer();
-            }
             left = now;
-            boolean answered = android.os.SystemClock.elapsedRealtime() - Bridge.lastHello < 60000;
+            boolean answered = Server.connected();
             if (System.currentTimeMillis() - heard > ANSWER_MS && !answered) {
                 end("Will be sent later", "As soon as PalmDeck is open on " + computer + ".");
                 return;

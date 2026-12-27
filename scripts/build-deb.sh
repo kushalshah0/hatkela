@@ -32,10 +32,10 @@ Version: $version
 Architecture: amd64
 Maintainer: Kushal Shah <kushalshah0@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: gjs (>= 1.80), gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
+Depends: gjs (>= 1.80), gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), glib-networking
 Conflicts: hatkela
 Replaces: hatkela
-Recommends: android-sdk-platform-tools-common, pkexec, libgtk-4-media-gstreamer, gir1.2-gnomedesktop-4.0, pipewire-bin, pulseaudio-utils, sound-theme-freedesktop, xdg-utils
+Recommends: android-sdk-platform-tools-common, pkexec, libgtk-4-media-gstreamer, gir1.2-gnomedesktop-4.0, pipewire-bin, pulseaudio-utils, sound-theme-freedesktop, xdg-utils, avahi-daemon
 Section: utils
 Priority: optional
 Homepage: https://github.com/kushalshah0/palmdeck

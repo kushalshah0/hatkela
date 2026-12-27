@@ -1,7 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import * as Adb from './adb.js';
 import {pausePlayers, resumePlayers} from './desktop.js';
 import {numberKey} from './parse.js';
 import {askReply} from './reply.js';
@@ -26,7 +25,7 @@ const wait = seconds => new Promise(resolve =>
  * desktop. The phone tells when something happens, so nothing is polled.
  */
 export class Alerts {
-    /** `page` has serial(), readNotifications(), readStatus(), isWatched(), app(id) and openApp(id). */
+    /** `page` has phone(), readNotifications(), readStatus(), isWatched(), app(id) and openApp(id). */
     constructor(application, page) {
         this._application = application;
         this._page = page;
@@ -57,7 +56,7 @@ export class Alerts {
         }
         this._phone = phone;
         if (phone) {
-            this._log = Adb.followEvents(phone.serial, event => this._onEvent(event));
+            this._log = phone.direct.follow(event => this._onEvent(event));
             this._readContacts(phone);
         }
     }
@@ -70,7 +69,7 @@ export class Alerts {
 
     async _readContacts(phone) {
         try {
-            const contacts = await Adb.getContacts(phone.serial);
+            const contacts = await phone.direct.getContacts();
             if (phone === this._phone)
                 this._contacts = contacts;
         } catch {
@@ -110,8 +109,8 @@ export class Alerts {
             this._notify('many', `${fresh.length} new notifications`, `On ${this._phone.name}`);
             return;
         }
-        for (const {key, app, title, text, buttons} of fresh.reverse()) {
-            const {name, icon} = this._page.app(app);
+        for (const {key, app, name: label, title, text, buttons = []} of fresh.reverse()) {
+            const {name, icon} = this._page.app(app, label);
             this._notify(key, title || name, title ? `${text}\n${name}`.trim() : text, {
                 icon, open: app,
                 buttons: buttons.slice(0, BUTTONS).map(button =>
@@ -122,10 +121,10 @@ export class Alerts {
 
     /** Presses a button of a notification on the phone. Asks for the answer first if it needs one. */
     async press({isReply, title, text, name, ...button}) {
-        const serial = this._page.serial();
+        const {direct} = this._page.phone();
         const send = async answer => {
             this._pressed.set(button.key, Date.now());
-            await Adb.pressButton(serial, button, answer);
+            await direct.pressButton(button, answer);
             this._pressed.set(button.key, Date.now());
         };
         if (isReply)
@@ -162,7 +161,7 @@ export class Alerts {
         try {
             // The phone can announce a call just before it reports the ringing.
             for (let tries = 0; phone && phone === this._phone && tries < 3; tries++) {
-                const {state, number} = await Adb.getCall(phone.serial);
+                const {state, number} = await phone.direct.getCall();
                 if (state !== 'idle')
                     this._pauseMusic(phone).catch(logError);
                 if (state === 'ringing') {
@@ -200,7 +199,7 @@ export class Alerts {
                 return;
             do
                 await wait(TALKING_SECONDS);
-            while (phone === this._phone && (await Adb.getCall(phone.serial)).state !== 'idle');
+            while (phone === this._phone && (await phone.direct.getCall()).state !== 'idle');
             if (phone === this._phone)
                 await resumePlayers(paused);
         } finally {
@@ -210,7 +209,8 @@ export class Alerts {
 
     async _answer(answer) {
         try {
-            await (answer === 'decline' ? Adb.declineCall : Adb.silenceCall)(this._phone.serial);
+            const {direct} = this._phone;
+            await (answer === 'decline' ? direct.declineCall() : direct.silenceCall());
         } catch (error) {
             logError(error);
         }

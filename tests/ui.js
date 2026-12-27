@@ -7,8 +7,11 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Graphene from 'gi://Graphene';
 import * as Adb from '../src/adb.js';
 import {editCommands} from '../src/commands.js';
+import {PhoneLink} from '../src/link.js';
 import {showPreview} from '../src/preview.js';
+import {settings} from '../src/settings.js';
 import {MainWindow} from '../src/window.js';
+import {FakePhone} from './phone.js';
 
 const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     resolve();
@@ -504,29 +507,6 @@ async function test() {
     await win._open(app_('Notes'));
     check('shows scrcpy errors', toasts.at(-1) === 'Could not create display', toasts.at(-1));
 
-    const add = win._phoneAppDialog();
-    await wait(400);
-    await shoot(win, 'phone-app');
-    add.emit('response', 'add');
-    add.force_close();
-    check('adds the phone app', await until(() => toasts.at(-1) === 'The phone app is ready') &&
-        text('setup').includes('pm grant') && await until(() => text('hello').includes('--method hello --arg')), toasts.at(-1));
-    const links = [];
-    const told = [];
-    const shared = name => GLib.file_test(`${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)}/${name}`, GLib.FileTest.EXISTS);
-    win._openHere = link => links.push(link);
-    win._tell = text => told.push(text);
-    const phone_ = (name, value) => GLib.file_set_contents(`${GLib.getenv('PALMDECK_TEST_LOG')}.${name}`, value);
-    phone_('outbox', '5 1001/ffrom phone.jpg\n25 1003/t\n9 1004/t\n100 1002/fbroken.bin\n');
-    const call = Gio.File.new_for_path(`${GLib.getenv('PALMDECK_TEST_LOG')}.ready`).append_to(0, null);
-    call.write_all('I/PalmDeck( 77): ready\n', null);
-    call.close(null);
-    check('gets what the phone shares', await until(() => told.length === 3) && shared('from phone.jpg') &&
-        links.join() === 'https://example.com/a?b=1' && told.includes('Text from your phone is copied') &&
-        told.includes('Got from phone.jpg from your phone'), told);
-    check('keeps an incomplete file on the phone', !shared('broken.bin') && !shared('broken.bin.part') &&
-        text('outbox') === '100 1002/fbroken.bin\n', text('outbox'));
-
     const alerts = [];
     const withdrawn = [];
     let offered = [];
@@ -554,32 +534,11 @@ async function test() {
     await win._updateNotifications();
     check('no alerts for what was there before', alerts.length === 0, alerts);
     put('new', record('0|n', 'Bina') + record('0|quiet', 'Weather', 2));
-    put('buttons', '1\treply\t0|n\tReply\n2\tpress\t0|n\tMark as read\n');
     arrives('flags=AUTO_CANCEL category=msg');
     check('alerts for a new notification', await until(() => alerts.length) && alerts.join() === 'Bina|Hello\nNotes', alerts);
     await win._updateNotifications();
     check('alerts once', alerts.length === 1, alerts);
-    check('offers the buttons of the phone', offered.map(([label]) => label).join() === 'Reply,Mark as read', offered);
-    await shoot(win, 'reply-button');
-    const form_ = await win._alerts.press(JSON.parse(offered[0][2]));
-    await wait(400);
-    await shoot(form_.window, 'reply');
-    check('a reply needs some text', !form_.button.sensitive);
-    form_.entry.text = 'See you: at 5 \u{1F44D}';
-    put('gone', '');
-    form_.button.emit('clicked');
-    check('says when a reply fails', await until(() => form_.problem.visible) && form_.entry.sensitive);
-    GLib.unlink(`${GLib.getenv('PALMDECK_TEST_LOG')}.gone`);
-    let sent_ = false;
-    form_.window.connect('close-request', () => {
-        sent_ = true;
-        return false;
-    });
-    form_.button.emit('clicked');
-    check('sends the reply', await until(() => sent_) && text('press').includes("--arg '0|n' --extra number:i:1 --extra answer:s:U2VlIHlvdTog"), text('press'));
-    await win._alerts.press(JSON.parse(offered[1][2]));
-    check('presses other buttons', text('press').includes('number:i:2 --extra answer:s: '), text('press'));
-
+    const logcat = text('logcat').trim();
     const board = win.get_clipboard();
     check('clipboard from the phone', fromPhone[0] === 'from phone', fromPhone);
     const toPhone = () => text('clipboard').trim().split('\n');
@@ -618,36 +577,131 @@ async function test() {
     await battery(100, true);
     check('also once', alerts.length === 4, alerts);
 
+    // The phone app and its encrypted link
+    const certificate = Gio.TlsCertificate.new_from_files(`${GLib.getenv('PALMDECK_TEST_KEYS')}/cert.pem`, `${GLib.getenv('PALMDECK_TEST_KEYS')}/key.pem`);
+    const pem = file => new TextDecoder().decode(GLib.file_get_contents(`${GLib.getenv('PALMDECK_TEST_KEYS')}/${file}`)[1])
+        .split('-----')[2].replaceAll('\n', '');
+    const phone = new FakePhone(certificate);
+    const keys = {secret: 'secret1', port: phone.port, address: '127.0.0.1', service: 'PalmDeck x', cert: pem('cert.pem')};
+    put('link', JSON.stringify(keys));
+    const links = [];
+    const told = [];
+    const downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD);
+    const shared = name => GLib.file_test(`${downloads}/${name}`, GLib.FileTest.EXISTS);
+    const asked = what => phone.asked.filter(([name]) => name === what).map(([, details]) => details);
+    win._openHere = link => links.push(link);
+    win._tell = text => told.push(text);
+    phone.shared = {1001: 'photo', 1002: 'half', 1003: 'https://example.com/a?b=1', 1004: 'two\nlines', 1005: 'https://copied.example'};
+    const items = [[1001, 5, 'f', 'from/phone.jpg'], [1003, 25, 't', ''], [1004, 9, 't', ''], [1005, 22, 'c', '']];
+    phone.answers.outbox = () => items.filter(([id]) => id in phone.shared).map(([id, size, kind, name]) => ({id, size, kind, name}));
+    const add = win._phoneAppDialog();
+    await wait(400);
+    await shoot(win, 'phone-app');
+    add.emit('response', 'add');
+    add.force_close();
+    check('adds the phone app', await until(() => toasts.at(-1) === 'The phone app is ready') &&
+        text('setup').includes('pm grant') && text('pair').includes(`--arg '${settings.computer}'`), toasts.at(-1));
+    check('links with it', await until(() => win._phone.link && win._name.label === 'Asha’s phone' &&
+        win._details.label === 'Wi-Fi · Battery 64%'), `${win._name.label} ${win._details.label}`);
+    check('gets what the phone shares', await until(() => told.length === 3) && shared('from_phone.jpg') &&
+        links.join() === 'https://example.com/a?b=1' && told.includes('Text from your phone is copied') &&
+        told.includes('Copied from your phone') && !GLib.file_test(`/proc/${logcat}`, GLib.FileTest.EXISTS) && fromPhone.at(-1) === 'https://copied.example' &&
+        phone.taken.includes('1001 done'), `${told} ${links}`);
+    items.push([1002, 100, 'f', 'broken.bin']);
+    // The fake phone sends less than it said, and hangs up.
+    const broken = win._phone.link.take({id: 1002, size: 100}, `${downloads}/broken.bin`).then(() => 'took it', () => 'failed');
+    await wait(500);
+    phone.hangUp();
+    check('keeps no incomplete file', await broken === 'failed' && !shared('broken.bin') && !phone.taken.includes('1002 done'));
+    items.pop();
+
+    phone.answers.notifications = () => [{key: '0|n', app: 'org.new', name: 'New app', title: 'Bina', text: 'Hi', time: 5, quiet: false,
+        once: false, buttons: [{key: '0|n', number: 1, isReply: true, label: 'Reply'}, {key: '0|n', number: 2, isReply: false, label: 'Mark as read'}]}];
+    alerts.length = 0;
+    phone.event('notification');
+    check('alerts over the link, with buttons', await until(() => alerts.length) && alerts.join() === 'Bina|Hi\nNew app' &&
+        offered.map(([label]) => label).join() === 'Reply,Mark as read', `${alerts} ${offered}`);
+    await shoot(win, 'reply-button');
+    phone.answers.press = () => {
+        throw new Error('The notification is gone');
+    };
+    const form_ = await win._alerts.press(JSON.parse(offered[0][2]));
+    await wait(400);
+    await shoot(form_.window, 'reply');
+    check('a reply needs some text', !form_.button.sensitive);
+    form_.entry.text = 'See you: at 5 \u{1F44D}';
+    form_.button.emit('clicked');
+    check('says when a reply fails', await until(() => form_.problem.visible) && form_.entry.sensitive);
+    phone.answers.press = () => null;
+    let sent_ = false;
+    form_.window.connect('close-request', () => {
+        sent_ = true;
+        return false;
+    });
+    form_.button.emit('clicked');
+    check('sends the reply', await until(() => sent_) && JSON.stringify(asked('press').at(-1)) ===
+        '{"key":"0|n","number":1,"answer":"See you: at 5 \u{1F44D}"}', JSON.stringify(asked('press')));
+    await win._alerts.press(JSON.parse(offered[1][2]));
+    check('presses other buttons', asked('press').at(-1).number === 2 && asked('press').at(-1).answer === '');
+    board.set('over the link');
+    check('clipboard over the link', await until(() => asked('clipboard').at(-1)?.text === 'over the link'), JSON.stringify(asked('clipboard')));
+    win._volume.emit('change-value', Gtk.ScrollType.JUMP, 9);
+    check('volume over the link', await until(() => asked('volume').at(-1)?.level === 9));
+    const toSend = `${downloads}/to send.txt`;
+    GLib.file_set_contents(toSend, 'from here\n');
+    await win._sendPaths([toSend]);
+    check('sends files over the link', phone.files['to send.txt'] === 'from here\n', JSON.stringify(phone.files));
+
+    Adb.useDebugging(win._debugging); // The small window took over
+    const seen = win._adbPhones;
+    win._adbPhones = [];
+    win._photos._phone = null;
+    phone.asked = [];
+    await wait(400);
+    check('needs no debugging until then', !asked('debug').length);
+    win._tabs.visible_child_name = 'photos';
+    win._tabWaits && win._photos.load(win._phone); // This test's window may not be in front
+    check('turns debugging on for photos', await until(() => asked('debug').length) && asked('debug')[0].on === true);
+    win._adbPhones = seen;
+    check('then reads them', await until(() => win._photos._all.length));
+    await wait(1500);
+    win._debugging._check();
+    check('keeps it on for a while', asked('debug').length === 1, JSON.stringify(asked('debug')));
+    win._debugging._of('FAKE1').last = -1e12;
+    win._debugging._check();
+    check('and turns it off when idle', await until(() => asked('debug').length === 2) && asked('debug')[1].on === false);
+    win._tabs.visible_child_name = 'apps';
+
+    const states = [];
+    const other = (id, change) => {
+        settings.phones[id] = {...keys, ...change};
+        const link = new PhoneLink(id, {onState: () => states.push(`${id} ${link.state}`), onEvent() {}, onLine() {}, forward: () => null});
+        return link;
+    };
+    const wrong = [other('BADKEY', {secret: 'x'}), other('BADCERT', {cert: pem('other.pem')})];
+    const before = phone.asked.length;
+    check('refuses a wrong secret and a wrong certificate', await until(() => states.length === 2) &&
+        states.toSorted().join() === 'BADCERT down,BADKEY down' && phone.refused >= 1 && phone.asked.length === before, states);
+    wrong.forEach(link => {
+        link.stop();
+        delete settings.phones[link.id];
+    });
+    const same = win._phone;
+    phone.leave();
+    await wait(300);
+    check('a short break changes nothing', win._phone === same);
+    check('links again by itself', await until(() => phone.isLinked) && win._phone === same);
+
     // The phone's remote
     const {input, played, song} = fakeDesktop();
-    const phoneName = `palmdeck-${'ab'.repeat(16)}`;
-    put('remote', `${phoneName} secret1\n`);
-    const service = new Gio.SocketService();
-    service.add_address(Gio.UnixSocketAddress.new(`${GLib.getenv('PALMDECK_TEST_LOG')}.socket`),
-        Gio.SocketType.STREAM, Gio.SocketProtocol.DEFAULT, null);
-    let peer, heard = [];
-    service.connect('incoming', (_service, connection) => {
-        peer = connection;
-        heard = [];
-        Adb.readLines(connection.get_input_stream(), lines => heard.push(...lines.map(line => JSON.parse(line)))).catch(() => {});
-        return true;
-    });
-    service.start();
-    const say = line => peer.get_output_stream().write_all(new TextEncoder().encode(`${line}\n`), null);
-    const last = key => heard.findLast(message => key in message)?.[key];
-    const page = {serial: 'FAKE1'};
-    const opened = win._remote.open(page);
-    await until(() => peer);
-    say('wrong');
+    const say = line => line.split('\n').forEach(one => phone.say(one));
+    const last = key => phone.said.findLast(message => key in message)?.[key];
     say('key Return');
-    await opened;
-    check('refuses another app on the phone', !heard.length && !input.length, [heard, input]);
-    peer = null;
-    const remoteOpen = win._remote.open(page);
-    await until(() => peer);
-    say('secret1');
+    await wait(300);
+    check('no input before the remote is open', !input.length, input);
+    say('remote open');
     check('remote shows the song and volume', await until(() => last('media')) && last('media').title === 'Resham' &&
-        last('media').artist === 'Asha' && last('media').playing && last('media').volume === 40, JSON.stringify(heard));
+        last('media').artist === 'Asha' && last('media').playing && last('media').volume === 40, JSON.stringify(phone.said));
     check('remote gets the cover', await until(() => last('cover')) && last('cover').startsWith('/9j/'));
     check('remote gets only names of commands', last('commands').length === 2 && !JSON.stringify(last('commands')).includes('xdg'));
     check('no input session before the first touch', !input.length);
@@ -684,37 +738,37 @@ async function test() {
     await shoot(win._remote._bell._window, 'ringing');
     say('ring');
     check('stops and puts the volume back', await until(() => last('ringing') === false && text('speaker').trim() === '60'), text('speaker'));
-    peer.close(null);
-    await remoteOpen;
-    check('ends the input session with the remote', await until(() => input.at(-1) === 'Stop') &&
-        await until(() => text('sent').includes('forward --remove')), input.at(-1));
+    say('remote close');
+    check('ends the input session with the remote', await until(() => input.at(-1) === 'Stop'), input.at(-1));
 
     played.length = 0;
-    put('ringing', '');
-    arrives('flags=ONGOING_EVENT category=call');
+    alerts.length = 0;
+    phone.answers.call = () => ({state: 'ringing', number: 'Bina'});
+    phone.event('call');
+    check('shows who calls over the link', await until(() => alerts.length) && alerts[0].startsWith('Bina is calling|'), alerts);
     check('pauses music for a call', await until(() => played.length) && played.join() === 'Pause', played);
     await wait(1000);
     check('and waits for its end', played.length === 1, played);
-    GLib.unlink(`${GLib.getenv('PALMDECK_TEST_LOG')}.ringing`);
+    phone.answers.call = () => ({state: 'idle', number: ''});
     check('then plays on', await until(() => played.length === 2) && played[1] === 'Play', played);
 
-    win.emit('close-request'); // close() waits for dialogs, which need a viewer to go
-    await wait(300);
+    for (let i = 0; i < 3 && win.visible; i++) { // The first ones can go to dialogs that still fade out
+        win.emit('close-request');
+        await wait(300);
+    }
     if (win.visible && !closed) {
         print('skip closing keeps it running: dialogs are still open');
         win._stayInBackground();
     } else {
         check('closing keeps it running for alerts', !win.visible && !win._closed);
     }
-    put('new', record('0|later', 'Chandra'));
-    arrives('flags=AUTO_CANCEL');
+    phone.answers.notifications = () => [{key: '0|later', app: 'a.b', name: 'B', title: 'Chandra', text: 'x', time: 9, buttons: []}];
+    phone.event('notification');
     check('alerts while closed', await until(() => alerts.at(-1).startsWith('Chandra')), alerts.at(-1));
     win.present();
-    const logcat = text('logcat').trim();
     win.lookup_action('alerts').activate(null);
-    const listening = () => GLib.file_test(`/proc/${logcat}`, GLib.FileTest.EXISTS);
-    check('stops listening when turned off', await until(() => !listening()), listening() &&
-        new TextDecoder().decode(GLib.file_get_contents(`/proc/${logcat}/cmdline`)[1]).replaceAll('\0', ' '));
+    check('stops listening when turned off', !win._phone.link._followers.size);
+    win.lookup_action('alerts').activate(null);
 
     await Adb.pair('1.2.3.4:5', '123456');
     check('pairs with the right code', true);
@@ -737,6 +791,8 @@ async function test() {
     check('builds the full address', paired?.join() === `${form.prefix}42:41001,123456`);
     await wait(400);
     await shoot(win, 'pair');
+    win._links.get('FAKE1').stop();
+    win._links.get('FAKE1').state = 'down';
     await win._onDevices([{serial: 'X', state: 'unauthorized'}]);
     check('asks to allow debugging', win._statusTitle.label === 'Check your phone' && !win.lookup_action('send').enabled);
     win.close();

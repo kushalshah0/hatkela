@@ -34,17 +34,22 @@ On the phone, turn on **USB debugging** in Developer options. For Wi-Fi, turn on
 
 ## Phone app
 
-Optional. *Add phone app* in the menu puts a small app on the phone that:
+Optional, but recommended. *Add phone app* in the menu puts a small app on the phone and connects it to this computer over an encrypted link. **Wireless debugging is then off, except while you use it:** PalmDeck turns it on when you open the phone's screen, an app, the webcam, files, photos or messages, and off again a few minutes later.
 
-- sends files, links and text to this computer from the phone's *Share* menu
-- controls this computer: touchpad and keyboard, music and volume, slides, and commands you choose under *Phone commands* in the menu
-- rings this computer when you can't find it
-- lets you answer messages and press other notification buttons from the desktop
-- turns wireless debugging back on after a restart, on Wi-Fi where you have used PalmDeck
+Over the link, without debugging:
+
+- notifications with their buttons, so you can answer messages from the desktop
+- calls, battery, volume, music, *Ring* and *Silent*
+- files both ways, and links and text from the phone's *Share* menu
+- the clipboard: what you copy here is ready on the phone. For the other way, tap *Send clipboard* in the phone's quick settings (add it there once), because Android doesn't let apps read the clipboard in the background
+- *Control my computer*: touchpad and keyboard, music and volume, slides, and commands you choose under *Phone commands* in the menu
+- *Ring my computer*
 
 The touchpad, keyboard and slides need GNOME. The phone can only run the commands on your list, but someone who holds your unlocked phone can type on your computer; turn *Let the phone app control this computer* off in the menu if you don't want that.
 
-It talks to PalmDeck over adb, so it opens no ports and has no internet access. After changing `phone/`, raise `phone/version` and run `scripts/build-phone-app.sh`.
+How the link works: the phone and this computer get each other's keys once, over adb, when you add the app. After that they only accept each other, and everything is encrypted with TLS. The app listens on port 47110 and only answers the network it is on. PalmDeck finds it with Avahi, which Ubuntu has by default; without it, a phone that got a new address is found with a cable.
+
+After changing `phone/`, raise `phone/version` and run `scripts/build-phone-app.sh`. PalmDeck updates the app on phones.
 
 ## Alerts
 
@@ -54,7 +59,7 @@ Music on this computer pauses during a call and plays on after it.
 
 ## Clipboard
 
-Text you copy on one is ready to paste on the other. Passwords that a password manager marks as secret are not shared. Turn it off with *Share the clipboard* in the menu.
+Text you copy here is ready to paste on the phone. Without the phone app it also works the other way, as long as debugging is on. Passwords that a password manager marks as secret are not shared. Turn it off with *Share the clipboard* in the menu.
 
 ## Webcam
 

@@ -2,14 +2,15 @@ import Gio from 'gi://Gio';
 import Gdk from 'gi://Gdk?version=4.0';
 import GLib from 'gi://GLib';
 
-import {PhoneClipboard} from './adb.js';
-
 const LIMIT = 200_000;
 const SETTLE_MS = 250; // Some apps set the clipboard several times in a row
 
 Gio._promisify(Gdk.Clipboard.prototype, 'read_text_async');
 
-/** Keeps the clipboards of this computer and the phone the same. Text only, and no passwords. */
+/**
+ * Puts what is copied here on the phone's clipboard, and back if the phone
+ * allows. Text only, and no passwords.
+ */
 export class ClipboardSync {
     constructor(clipboard) {
         this._clipboard = clipboard;
@@ -22,10 +23,13 @@ export class ClipboardSync {
             return;
         this._serial = phone?.serial;
         this._phone?.stop();
-        this._phone = phone ? new PhoneClipboard(phone.serial, text => {
-            this._last = text;
-            this._clipboard.set(text);
-        }) : null;
+        this._phone = phone ? phone.direct.shareClipboard(text => this.copy(text)) : null;
+    }
+
+    /** Text that comes from the phone. */
+    copy(text) {
+        this._last = text;
+        this._clipboard.set(text);
     }
 
     _changed() {

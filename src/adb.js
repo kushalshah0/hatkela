@@ -3,15 +3,12 @@ import GLib from 'gi://GLib';
 
 import {ADB, ICON_HELPER} from './config.js';
 import {
-    addButtons, namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
-    parseMessages, parseNotifications, parseOutbox, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
+    namePattern, networkPrefix, parseBattery, parseCall, parseContacts, parseDevices, parseEvent, parseFiles, parseFound, parseIcons,
+    parseMessages, parseNotifications, parsePhotos, parseRecentApps, parseServices, parseSilent, parseStorage, parseStorages,
     parseVolume, takeMessages,
 } from './parse.js';
 
 const PHONE_APP = 'io.github.kushalshah0.palmdeck';
-const APP_FILES = `/sdcard/Android/data/${PHONE_APP}/files`;
-const OUTBOX = `${APP_FILES}/outbox`;
-const BUTTONS = '--- PalmDeck buttons ---';
 
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_async');
@@ -29,7 +26,23 @@ export async function run(argv, input = null) {
     return output;
 }
 
-const adb = (...args) => run([ADB, ...args]);
+// Phones with the app only have debugging on while it is used, see debugging.js.
+let debugging = {start: serial => serial, finish() {}};
+export const useDebugging = value => (debugging = value);
+
+/** Runs `job` with a serial that adb can use, which stays there until it is done. */
+export async function onPhone(serial, job) {
+    const real = await debugging.start(serial);
+    try {
+        return await job(real);
+    } finally {
+        debugging.finish(serial);
+    }
+}
+
+const adb = (...args) => args[0] === '-s'
+    ? onPhone(args[1], serial => run([ADB, '-s', serial, ...args.slice(2)]))
+    : run([ADB, ...args]);
 const shell = (serial, command) => adb('-s', serial, 'shell', command);
 
 /**
@@ -203,12 +216,8 @@ export async function getRecentApps(serial) {
     return parseRecentApps(await shell(serial, 'dumpsys activity recents'));
 }
 
-/** With their buttons, if the phone app is there to press them. */
 export async function getNotifications(serial) {
-    const output = await shell(serial,
-        `dumpsys notification --noredact; echo; echo '${BUTTONS}'; cat ${APP_FILES}/buttons 2>/dev/null; true`);
-    const [notifications, buttons] = output.split(`\n${BUTTONS}\n`);
-    return addButtons(parseNotifications(notifications), buttons ?? '');
+    return parseNotifications(await shell(serial, 'dumpsys notification --noredact'));
 }
 
 /**
@@ -267,17 +276,19 @@ export async function getIcons(serial, ids, dir) {
 
     // A broken icon can crash the helper: skip that one and ask for the rest.
     let left = ids;
-    for (let tries = 0; left.length && tries < 10; tries++) {
-        const process = Gio.Subprocess.new([ADB, '-s', serial, 'exec-out',
-            `CLASSPATH=${helper} app_process / Icons 96 ${left.map(quote).join(' ')} 2>/dev/null`],
-        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-        const [output] = await process.communicate_async(null, null);
-        const icons = parseIcons(output.toArray());
-        for (const {id, png} of icons)
-            GLib.file_set_contents(`${dir}/${id}.png`, png);
-        const last = left.indexOf(icons.at(-1)?.id);
-        left = left.slice(last + 2);
-    }
+    await onPhone(serial, async real => {
+        for (let tries = 0; left.length && tries < 10; tries++) {
+            const process = Gio.Subprocess.new([ADB, '-s', real, 'exec-out',
+                `CLASSPATH=${helper} app_process / Icons 96 ${left.map(quote).join(' ')} 2>/dev/null`],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            const [output] = await process.communicate_async(null, null);
+            const icons = parseIcons(output.toArray());
+            for (const {id, png} of icons)
+                GLib.file_set_contents(`${dir}/${id}.png`, png);
+            const last = left.indexOf(icons.at(-1)?.id);
+            left = left.slice(last + 2);
+        }
+    });
 }
 
 /** Quotes a name for the phone's shell. */
@@ -398,7 +409,8 @@ async function saveOutput(serial, command, path) {
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_SILENCE});
     launcher.set_stdout_file_path(path);
     try {
-        await launcher.spawnv([ADB, '-s', serial, 'exec-out', ...command]).wait_check_async(null);
+        await onPhone(serial, real =>
+            launcher.spawnv([ADB, '-s', real, 'exec-out', ...command]).wait_check_async(null));
         if (Gio.File.new_for_path(path).query_info('standard::size', 0, null).get_size() === 0)
             throw new Error('The phone sent nothing');
     } catch (error) {
@@ -427,70 +439,33 @@ export async function installApp(serial, path) {
 
 // --- PalmDeck's own app on the phone, see phone/ ---
 
-/** Calls back when the phone app has something for this computer. */
-export const followPhoneApp = (serial, onCall) =>
-    new PhoneLog(serial, '-b main -s PalmDeck:I', line => line.match(/^I\/PalmDeck.*?: (\w+)/)?.[1], onCall);
-
-const REMOTE = `${GLib.get_user_runtime_dir()}/palmdeck-remote`;
-
-/**
- * Opens a connection to the remote on the phone. Its name and secret are in a
- * file that other apps on the phone can't read or write.
- */
-export async function openRemote(serial) {
-    const [name, secret] = (await shell(serial, `cat ${APP_FILES}/remote`)).trim().split(' ');
-    if (!/^palmdeck-[0-9a-f]{32}$/.test(name) || !secret)
-        throw new Error('The remote on the phone is closed');
-    await adb('-s', serial, 'forward', `localfilesystem:${REMOTE}`, `localabstract:${name}`);
-    return {path: REMOTE, secret};
-}
-
-export const closeRemote = serial => adb('-s', serial, 'forward', '--remove', `localfilesystem:${REMOTE}`);
-
 /** Its version number, or 0 when it isn't on the phone. */
 export async function phoneAppVersion(serial) {
     const output = await shell(serial, `pm list packages --show-versioncode ${PHONE_APP}`);
     return Number(output.match(/palmdeck versionCode:(\d+)/)?.[1] ?? 0);
 }
 
-/** Lets the phone app turn wireless debugging on, answer while the phone sleeps and press notification buttons. */
+/** Lets the phone app turn wireless debugging on, answer while the phone sleeps, and read notifications. */
 export async function setUpPhoneApp(serial) {
     await shell(serial, `pm grant ${PHONE_APP} android.permission.WRITE_SECURE_SETTINGS`);
+    await shell(serial, `pm grant ${PHONE_APP} android.permission.ANSWER_PHONE_CALLS`);
     await shell(serial, `dumpsys deviceidle whitelist +${PHONE_APP}`);
     await shell(serial, `cmd notification allow_listener ${PHONE_APP}/${PHONE_APP}.Replies`);
 }
 
-export async function openPhoneApp(serial) {
-    await shell(serial, `am start -n ${PHONE_APP}/.MainActivity`);
+/** Exchanges the keys of the encrypted link: what link.js needs to find and know the phone. */
+export async function pairPhoneApp(serial, id, name) {
+    const output = await shell(serial, `content call --uri content://${PHONE_APP} --method pair --arg ${
+        quote(id)} --extra name:s:${GLib.base64_encode(new TextEncoder().encode(name))} 2>&1`);
+    const answer = output.match(/link=([\w+/=]+)/)?.[1];
+    if (!answer)
+        throw new Error('The phone app didn’t answer');
+    return JSON.parse(new TextDecoder().decode(GLib.base64_decode(answer)));
 }
 
-/** Tells the phone app who is here. `isHome` is whether to reconnect on its Wi-Fi. */
-export async function greetPhoneApp(serial, computer, isHome) {
-    await shell(serial, `content call --uri content://${PHONE_APP} --method hello --arg ${
-        quote(computer)} --extra home:b:${isHome}`);
-}
-
-/** Presses a button of a notification, with an answer if it asks for one. */
-export async function pressButton(serial, {key, number}, answer = '') {
-    const output = await shell(serial, `content call --uri content://${PHONE_APP} --method press --arg ${quote(key)} ` +
-        `--extra number:i:${number} --extra answer:s:${GLib.base64_encode(new TextEncoder().encode(answer))} 2>&1`);
-    if (!output.includes('Result:'))
-        throw new Error('The phone didn’t press it');
-}
-
-/** What the phone app wants to send. */
-export async function listOutbox(serial) {
-    return parseOutbox(await shell(serial, `cd ${OUTBOX} 2>/dev/null && stat -c '%s %n' */* 2>/dev/null; true`));
-}
-
-/** Saves an item of the outbox here. It only leaves the phone once it is complete. */
-export async function takeFromOutbox(serial, {id, size, file}, path) {
-    await adb('-s', serial, 'pull', `${OUTBOX}/${id}/${file}`, path);
-    if (Gio.File.new_for_path(path).query_info('standard::size', 0, null).get_size() !== size) {
-        GLib.unlink(path);
-        throw new Error('The file arrived incomplete');
-    }
-    await shell(serial, `rm -rf ${OUTBOX}/${id}`);
+/** A port on this computer that leads to one on the phone. */
+export async function forward(serial, port) {
+    return Number(await run([ADB, '-s', serial, 'forward', 'tcp:0', `tcp:${port}`]));
 }
 
 /** Presses the power button, which locks at once, unless the screen is off already. */
@@ -554,3 +529,20 @@ export async function findWireless() {
 export async function connect(addresses) {
     await Promise.allSettled(addresses.map(address => adb('connect', address)));
 }
+
+/** What a phone can do right away. PhoneLink has the same functions for phones with the app. */
+export const phoneOverAdb = serial => ({
+    getStatus: () => getStatus(serial),
+    getNotifications: () => getNotifications(serial),
+    setVolume: level => setVolume(serial, level),
+    setSilent: on => setSilent(serial, on),
+    setRinging: on => setRinging(serial, on),
+    pressMediaKey: key => pressMediaKey(serial, key),
+    getCall: () => getCall(serial),
+    silenceCall: () => silenceCall(serial),
+    declineCall: () => declineCall(serial),
+    getContacts: () => getContacts(serial),
+    follow: onEvent => followEvents(serial, onEvent),
+    shareClipboard: onCopy => new PhoneClipboard(serial, onCopy),
+    sendFile: path => sendFile(serial, path),
+});

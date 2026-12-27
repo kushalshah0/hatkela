@@ -221,25 +221,6 @@ export function parseEvent(line) {
     return /ONGOING_EVENT|GROUP_SUMMARY/.test(line) ? null : 'notification';
 }
 
-/** Adds the buttons that the phone app can press: "<number>\t<reply or press>\t<key>\t<label>" for each. */
-export function addButtons(notifications, text) {
-    const buttons = new Map();
-    for (const [, number, kind, key, label] of text.matchAll(/^(\d+)\t(reply|press)\t([^\t\n]+)\t(.*?)\r?$/gm)) {
-        if (!buttons.has(key))
-            buttons.set(key, []);
-        buttons.get(key).push({key, number: Number(number), isReply: kind === 'reply', label});
-    }
-    return notifications.map(notification => ({...notification, buttons: buttons.get(notification.key) ?? []}));
-}
-
-/** The phone app's outbox: "<size> <number>/<f or t><name>" for each file or text. */
-export function parseOutbox(text) {
-    return [...text.matchAll(/^(\d+) (\d+)\/([ft])(.*?)\r?$/gm)].map(([, size, id, kind, name]) => ({
-        id, size: Number(size), isText: kind === 't', file: kind + name,
-        name: name.replaceAll('/', '_').replace(/^\.+/, '') || 'file',
-    }));
-}
-
 /** `dumpsys telephony.registry`, which has one state for each SIM. */
 export function parseCall(text) {
     const sims = [...text.matchAll(/mCallState=(\d)[\s\S]*?mCallIncomingNumber=(.*)$/gm)];

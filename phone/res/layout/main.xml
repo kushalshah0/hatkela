@@ -39,7 +39,7 @@
             android:textColor="@color/on_button" android:textSize="17sp" />
 
         <LinearLayout
-            android:id="@+id/reconnect_row"
+            android:id="@+id/debugging_row"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="12dp" android:background="@drawable/card"
             android:gravity="center_vertical" android:orientation="horizontal" android:padding="20dp">
@@ -48,14 +48,14 @@
                 android:layout_weight="1" android:orientation="vertical">
                 <TextView style="@style/Title"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="Reconnect by itself" />
-                <TextView android:id="@+id/reconnect_text" style="@style/Body"
+                    android:text="Allow screen and files" />
+                <TextView style="@style/Body" android:text="Turns wireless debugging on when your computer needs it, and off again a few minutes later."
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:layout_marginTop="2dp" />
             </LinearLayout>
-            <Switch android:id="@+id/reconnect"
+            <Switch android:id="@+id/debugging"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginStart="16dp" android:contentDescription="Reconnect by itself" />
+                android:layout_marginStart="16dp" android:contentDescription="Allow screen and files" />
         </LinearLayout>
 
         <LinearLayout
@@ -74,6 +74,12 @@
                 android:layout_marginTop="16dp" android:background="@drawable/pad"
                 android:fontFamily="sans-serif-medium" android:stateListAnimator="@null"
                 android:text="Choose files" android:textAllCaps="false"
+                android:textColor="@color/text" android:textSize="16sp" />
+            <Button android:id="@+id/copy"
+                android:layout_width="match_parent" android:layout_height="52dp"
+                android:layout_marginTop="10dp" android:background="@drawable/pad"
+                android:fontFamily="sans-serif-medium" android:stateListAnimator="@null"
+                android:text="Send clipboard" android:textAllCaps="false"
                 android:textColor="@color/text" android:textSize="16sp" />
         </LinearLayout>
     </LinearLayout>

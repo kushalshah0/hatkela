@@ -1,19 +1,13 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {closeRemote, openRemote, readLines} from './adb.js';
 import * as Desktop from './desktop.js';
 import {settings} from './settings.js';
 
 const UPDATE_MS = 1500;
 const AFTER_PRESS_MS = 300; // Players need a moment to change
 
-Gio._promisify(Gio.SocketClient.prototype, 'connect_async');
-
-/**
- * Lets the phone app control this computer while its remote is open. The
- * phone's app asks for it in its log, then we connect to it over adb.
- */
+/** Lets the phone app control this computer while its remote is open. */
 export class Remote {
     /** `onProblem` gets a text for the user. */
     constructor(application, onProblem) {
@@ -22,45 +16,26 @@ export class Remote {
         this._music = new Desktop.Music();
     }
 
-    /** The phone's remote is open. */
-    async open(phone) {
-        if (this._phone)
-            return; // The phone asks until it is connected
-        this._phone = phone;
-        try {
-            const {path, secret} = await openRemote(phone.serial);
-            const client = new Gio.SocketClient();
-            this._connection = await client.connect_async(Gio.UnixSocketAddress.new(path), null);
-            let known = false;
-            await readLines(this._connection.get_input_stream(), lines => {
-                for (const line of lines) {
-                    if (known) {
-                        this._do(line).catch(logError);
-                    } else if (line === secret) {
-                        known = true;
-                        this._welcome();
-                    } else {
-                        throw new Error('Something else on the phone answered');
-                    }
-                }
-            });
-        } catch (error) {
-            if (this._connection) // Else the phone just closed it, or asks again
-                logError(error);
-        } finally {
-            this._leave();
-            await closeRemote(phone.serial).catch(() => {}); // Gone with the phone
-            this._phone = null;
+    /** What the phone says. */
+    onLine(link, line) {
+        if (line === 'remote open') {
+            this.close();
+            if (settings.remote) {
+                this._link = link;
+                this._welcome();
+            } else {
+                link.send({refused: true});
+            }
+        } else if (link === this._link) {
+            if (line === 'remote close')
+                this.close();
+            else
+                this._do(line).catch(logError);
         }
     }
 
     close() {
-        this._connection?.close(null);
-    }
-
-    _leave() {
-        this.close();
-        this._connection = this._shown = null;
+        this._link = null;
         if (this._timer)
             GLib.source_remove(this._timer);
         this._timer = 0;
@@ -85,13 +60,7 @@ export class Remote {
     }
 
     _send(message) {
-        if (!this._shown)
-            return; // Not until it proved that it is our app
-        try {
-            this._connection?.get_output_stream().write_all(new TextEncoder().encode(`${JSON.stringify(message)}\n`), null);
-        } catch {
-            // Reading ends too, and cleans up.
-        }
+        this._link?.send(message);
     }
 
     /** Tells the phone what plays, when that changed. */
@@ -102,7 +71,7 @@ export class Remote {
         try {
             const [{title, artist, playing, cover}, volume] = await Promise.all([
                 this._music.read(), Desktop.getVolume().catch(() => 0)]);
-            if (!this._shown)
+            if (!this._link)
                 return;
             const media = {title, artist, playing, volume};
             if (JSON.stringify(media) !== this._shown.media) {

@@ -1,7 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {run} from './adb.js';
+import {onPhone, run} from './adb.js';
 import {ADB, CACHE_DIR, SCRCPY} from './config.js';
 import {parseApps, recordArgs, scrcpyArgs, webcamArgs} from './parse.js';
 
@@ -18,8 +18,8 @@ export function cachedApps(id) {
 }
 
 export async function loadApps(phone) {
-    const apps = parseApps(await run(
-        ['env', `ADB=${ADB}`, SCRCPY, `--serial=${phone.serial}`, '--list-apps']));
+    const apps = parseApps(await onPhone(phone.serial, serial => run(
+        ['env', `ADB=${ADB}`, SCRCPY, `--serial=${serial}`, '--list-apps'])));
     if (!apps.length)
         throw new Error('The phone returned no apps');
     GLib.mkdir_with_parents(CACHE_DIR, 0o700);

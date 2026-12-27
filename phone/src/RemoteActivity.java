@@ -33,13 +33,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Controls the computer: touchpad and keyboard, music, slides and commands. */
-public final class RemoteActivity extends Activity implements Link.Listener, SensorEventListener {
+public final class RemoteActivity extends Activity implements Server.Listener, SensorEventListener {
     private static final int[] TABS = {R.id.tab_touch, R.id.tab_media, R.id.tab_slides, R.id.tab_more};
     private static final int[] PAGES = {R.id.page_touch, R.id.page_media, R.id.page_slides, R.id.page_more};
     private static final int SLIDES = 2;
     private static final float TILT = 900; // Mouse steps for each radian
 
-    private Link link;
     private int page;
     private String typed = "";
     private boolean changing;
@@ -59,7 +58,6 @@ public final class RemoteActivity extends Activity implements Link.Listener, Sen
         media();
         slides();
         findViewById(R.id.ring).setOnClickListener(view -> send("ring"));
-        onConnected(false);
     }
 
     @Override
@@ -71,15 +69,15 @@ public final class RemoteActivity extends Activity implements Link.Listener, Sen
     @Override
     protected void onStart() {
         super.onStart();
-        link = new Link(this, this);
+        Server.listen(this);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         point(false);
-        link.close();
-        onConnected(false);
+        send("remote close");
+        Server.listen(null);
     }
 
     private void open(int number) {
@@ -93,7 +91,7 @@ public final class RemoteActivity extends Activity implements Link.Listener, Sen
     }
 
     private void send(String message) {
-        link.send(message);
+        Server.send(message);
     }
 
     private void press(int id, String message) {
@@ -315,17 +313,19 @@ public final class RemoteActivity extends Activity implements Link.Listener, Sen
     @Override
     public void onConnected(boolean connected) {
         TextView status = findViewById(R.id.remote_status);
-        String computer = Bridge.settings(this).getString("computer", "your computer");
-        status.setText(connected ? computer : "Connecting to " + computer + "…");
+        if (connected)
+            send("remote open");
+        status.setText(connected ? App.computer(this) : "Open PalmDeck on " + App.computer(this));
         findViewById(R.id.remote_dot).getBackground().mutate().setTint(getColor(connected ? R.color.good : R.color.dim));
         ViewGroup pages = findViewById(R.id.pages);
         pages.setAlpha(connected ? 1 : .45f);
     }
 
     @Override
-    public void onMessage(String line) {
+    public void onMessage(JSONObject message) {
         try {
-            JSONObject message = new JSONObject(line);
+            if (message.has("refused"))
+                this.<TextView>findViewById(R.id.remote_status).setText("Turned off in PalmDeck’s menu on " + App.computer(this));
             if (message.has("media"))
                 showMedia(message.getJSONObject("media"));
             if (message.has("cover"))
