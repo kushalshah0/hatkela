@@ -770,6 +770,12 @@ async function test() {
     check('stops listening when turned off', !win._phone.link._followers.size);
     win.lookup_action('alerts').activate(null);
 
+    win.lookup_action('login').activate(null);
+    const autostart = `${GLib.get_user_config_dir()}/autostart/io.github.kushalshah0.PalmDeck.desktop`;
+    check('opens at login', new TextDecoder().decode(GLib.file_get_contents(autostart)[1]).includes('palmdeck" --hidden'));
+    win.lookup_action('login').activate(null);
+    check('or not', !GLib.file_test(autostart, GLib.FileTest.EXISTS));
+
     await Adb.pair('1.2.3.4:5', '123456');
     check('pairs with the right code', true);
     check('rejects a wrong code', await Adb.pair('1.2.3.4:5', '000000').then(() => false, () => true));

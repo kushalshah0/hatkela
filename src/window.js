@@ -23,6 +23,7 @@ import {Remote} from './remote.js';
 import {PhotosTab} from './photos.js';
 import {Recording, Webcam, Windows} from './scrcpy.js';
 import {save, settings} from './settings.js';
+import {openAgain, openAtLogin, opensAtLogin, wasUpdated} from './startup.js';
 import {Microphone, webcamDevice} from './webcam.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open', 'open_finish');
@@ -143,6 +144,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         this.connect('notify::is-active', () => {
             if (this.is_active && this._tabWaits)
                 this._loadTab();
+            if (this.is_active && wasUpdated())
+                this._banner.revealed = true;
         });
         this.connect('map', () => {
             this._updateStatus();
@@ -190,6 +193,7 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         options.append('Share the clipboard', 'win.clipboard');
         options.append('Pause music during calls', 'win.pause-music');
         options.append('Let the phone app control this computer', 'win.remote');
+        options.append('Open when I log in', 'win.login');
         menu.append_section(null, options);
         const camera = new Gio.Menu();
         camera.append('Front camera', 'win.camera::front');
@@ -232,6 +236,8 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
 
         const view = new Adw.ToolbarView({content: this._stack});
         view.add_top_bar(header);
+        this._banner = new Adw.Banner({title: `${APP_NAME} was updated`, button_label: 'Restart', action_name: 'win.restart'});
+        view.add_top_bar(this._banner);
         this._toasts = new Adw.ToastOverlay({child: view});
         this.content = this._toasts;
 
@@ -442,10 +448,21 @@ export const MainWindow = GObject.registerClass(class MainWindow extends Adw.App
         add('pair', () => this._pairDialog());
         add('commands', () => editCommands(this, () => this._remote.sendCommands()));
         add('about', () => this._about());
+        add('restart', () => {
+            openAgain();
+            this.activate_action('win.quit', null);
+        });
         add('quit', () => {
             this._quitting = true;
             this.close();
         });
+
+        const login = Gio.SimpleAction.new_stateful('login', null, GLib.Variant.new_boolean(opensAtLogin()));
+        login.connect('activate', () => {
+            openAtLogin(!opensAtLogin());
+            login.state = GLib.Variant.new_boolean(opensAtLogin());
+        });
+        this.add_action(login);
 
         const addSwitch = (name, apply) => {
             const action = Gio.SimpleAction.new_stateful(name, null, GLib.Variant.new_boolean(false));
